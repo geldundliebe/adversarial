@@ -20,6 +20,7 @@ failure here must never be readable as an adversarial verdict.
 
 Exit codes:  0 = a critique was produced      2 = usage or credential error
              3 = the model returned nothing   4 = the API failed or timed out
+             5 = --require-marking, and the reply marked no claim verified or inferred
 """
 import argparse
 import json
@@ -27,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -68,6 +70,20 @@ def api_key():
         die(f"no DEEPSEEK_API_KEY in the environment and none in Keychain service "
             f"{KEYCHAIN_SERVICE!r}.\n"
             f"  security add-generic-password -s {KEYCHAIN_SERVICE} -a $USER -w")
+
+
+# The prompt requires every claim to be marked verified or inferred, because an unmarked
+# inference presented as fact is the failure that makes a critic worse than nothing. Nothing
+# enforced that until now. This does not check whether a claim is TRUE - no code can - it checks
+# that the reply followed the protocol the reader is told to rely on. Patterns are taken from
+# real transcripts: [V], **[I]**, (V), and the spelled-out words.
+MARKING_RE = re.compile(
+    r"\*\*\[?[VIX]\]?\*\*|\[[VIX]\]|\([VIX]\)|\bverified\b|\binferred\b", re.I)
+
+
+def is_marked(content):
+    """Did the reply mark its claims at all? A short answer to a short brief often will not."""
+    return bool(MARKING_RE.search(content))
 
 
 def findings_path(out_path):
@@ -203,11 +219,13 @@ def stream(key, system, user, out_path, timeout):
     caller promotes the partial only once the run is known to have produced a critique; on any
     failure it is left as <out>.incomplete, named in the error, and --out is untouched.
     """
-    partial = Path(str(out_path) + ".partial")
-    # O_NOFOLLOW: a pre-existing <out>.partial that is a symlink to --out would otherwise be
-    # followed, and a mid-stream failure would write straight into the file this all exists to
-    # keep clean. O_TRUNC because a stale partial from an earlier crash is not this run's.
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    # A unique name per run, in --out's own directory so the later rename stays on one
+    # filesystem. A fixed <out>.partial was a corruption path: two runs sharing an --out would
+    # have one truncate the other's finished file, and the rename would publish the truncation.
+    # mkstemp also creates with O_EXCL and mode 600, which covers the symlink case for free.
+    fd, partial_name = tempfile.mkstemp(dir=out_path.parent, prefix=out_path.name + ".",
+                                        suffix=".partial")
+    partial = Path(partial_name)
     out = os.fdopen(fd, "w")
     live = open(LIVE_LOG, "a") if LIVE_LOG else None
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -283,6 +301,8 @@ def main():
     ap.add_argument("--system", default=str(PROMPT_FILE),
                     help=f"review prose (default {PROMPT_FILE})")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds")
+    ap.add_argument("--require-marking", action="store_true",
+                    help="exit 5 if the reply marks no claim verified or inferred")
     args = ap.parse_args()
 
     # Every usage error is settled before the call. A bad --out path used to surface after the
@@ -337,10 +357,34 @@ def main():
             f"  The reasoning is at {broken}, kept out of {out} so a later --round2 cannot "
             f"mistake it for findings.", code=3)
 
-    # Only now does --out see anything. Append, because a transcript may hold several rounds.
-    with open(out, "a") as dst:
-        dst.write(partial.read_text())
+    # An unmarked reply is not a failure - a short brief gets a short answer - but the reader is
+    # told to treat unmarked claims as inferred, so it must be visible in the artifact itself.
+    marked = is_marked(content)
+    trailer = "" if marked else (
+        "\n[unmarked] This reply marked no claim verified or inferred. Treat every factual claim "
+        "in it as inferred and check it against source.\n")
+
+    # Promotion is atomic: write the whole new content to a unique temp beside --out, then
+    # rename. Appending in place meant a crash mid-write could leave --out holding half a
+    # transcript. The temp name must be unique for the same reason the partial's is - a fixed
+    # .promote let a second run truncate the first run's finished file before its rename, so
+    # --out ended up with neither the old content nor the new one.
+    existing = out.read_text() if out.exists() else ""
+    fd, tmp_name = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".promote")
+    with os.fdopen(fd, "w") as dst:
+        dst.write(existing + partial.read_text() + trailer)
+    os.chmod(tmp_name, 0o644)          # mkstemp gives 600; --out is a file the user reads
+    os.replace(tmp_name, out)
     partial.unlink()
+
+    if not marked:
+        print("critique: WARNING - no claim in this reply is marked verified or inferred. "
+              "Treat every factual claim in it as inferred.", file=sys.stderr)
+        if args.require_marking:
+            die(f"the reply carries no verified/inferred markings, and --require-marking was "
+                f"given. The critique is in {out}; no findings sidecar was written, so it cannot "
+                f"be fed to --round2 unexamined.", code=5)
+
     # The findings, exactly as received, for --round2 to read back without parsing anything.
     findings_path(out).write_text(content)
     print(f"critique: findings written to {out}")
