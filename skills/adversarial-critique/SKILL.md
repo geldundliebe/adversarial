@@ -96,10 +96,15 @@ leaves `<out>.incomplete` and never writes `--out`, so a broken stream cannot be
 finished critique. An exit code is never a ruling.
 
 **A confident, exit-0 finding that is simply wrong.** The script cannot tell a real bug from an
-invented one, so exit 0 means a reply arrived, not that it is true. Nothing currently flags this,
-which makes it the more dangerous of the two. The defence today is the reading discipline below.
-A partial code defence is possible and unimplemented — refusing exit 0 when no claim carries a
-verified/inferred marking would enforce the discipline without verifying any fact.
+invented one, so exit 0 means a reply arrived, not that it is true. This is the more dangerous of
+the two, and the defence is the reading discipline below.
+
+What the code can do, and now does, is check that the reply followed the protocol that discipline
+depends on. A reply marking no claim verified or inferred prints a warning and carries an
+`[unmarked]` notice in its own transcript, so a reader who finds the file later still sees it.
+`--require-marking` turns that into exit 5 and withholds the findings sidecar, so an unmarked
+critique cannot be fed to `--round2` without someone looking at it first. Short answers to short
+briefs are often legitimately unmarked, which is why it warns by default rather than failing.
 
 | exit | meaning |
 |---|---|
@@ -107,6 +112,7 @@ verified/inferred marking would enforce the discipline without verifying any fac
 | 2 | the brief or the credentials — the critic never ran |
 | 3 | the model spent its budget reasoning and returned nothing. Re-run it; the same input succeeds |
 | 4 | the API failed, timed out, or the stream was truncated |
+| 5 | `--require-marking` was given and the reply marked no claim verified or inferred |
 
 A failed run never writes `--out`. Its partial transcript is left at `<out>.incomplete` instead.
 

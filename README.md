@@ -124,7 +124,8 @@ specific questions produces findings. One that describes code in prose produces 
 `SKILL.md` covers this in full.
 
 An exit code is never a verdict: `2` is your setup — the brief, the key, a bad path; `3` is the
-model returning nothing; `4` is the API or a truncated stream. Only `0` writes to `--out` at all.
+model returning nothing; `4` is the API or a truncated stream; `5` is `--require-marking` refusing
+a reply that marked no claim verified or inferred. Only `0` and `5` write to `--out` at all.
 A failed run leaves its partial transcript at `<out>.incomplete`, so a broken stream can never be
 mistaken for a finished critique.
 
@@ -133,6 +134,10 @@ simply wrong — the script cannot tell a real bug from an invented one, and thi
 an import that did not exist while being right about the real hazard in the same paragraph. Verify
 every factual claim against source before acting on it. The prompt requires each claim to be marked
 verified or inferred; treat an unmarked claim as inferred.
+
+The code checks that much. A reply that marks nothing warns and stamps `[unmarked]` into its own
+transcript; `--require-marking` makes that exit 5 and withholds the findings sidecar, so it cannot
+be fed to a second round unexamined. That verifies the protocol, never the facts.
 
 Roughly 3,500 tokens in and 36,000 out for a 200-line file, and **about five minutes**. The
 reasoning phase is most of both. It is not hung.
