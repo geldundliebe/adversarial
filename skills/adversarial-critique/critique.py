@@ -37,7 +37,10 @@ BASE_URL = "https://api.deepseek.com"
 KEYCHAIN_SERVICE = "deepseek-api-key"
 # Beside the script, so the skill folder is self-contained wherever it is copied.
 PROMPT_FILE = Path(__file__).resolve().parent / "critique-prompt.md"
-LIVE_LOG = Path("/tmp/critique-live.log")
+# Opt-in, because it is a shared path: everything --source pastes ends up in it, world-readable
+# under a typical umask, appended forever. Off by default; set CRITIQUE_LIVE_LOG to a path to
+# watch a run with tail -f. Writes to it are best-effort - a full disk must not fail a critique.
+LIVE_LOG = os.environ.get("CRITIQUE_LIVE_LOG")
 MAX_INPUT_BYTES = 400_000      # ~100k tokens; beyond this the call fails mid-run
 DEFAULT_TIMEOUT = 900          # an unattended hang is a silent failure, so bound it
 
@@ -67,42 +70,28 @@ def api_key():
             f"  security add-generic-password -s {KEYCHAIN_SERVICE} -a $USER -w")
 
 
-def findings_of(transcript_text):
-    """The findings half of a previous transcript, for round 2, or None if it has none.
+def findings_path(out_path):
+    """Where a run records its findings verbatim, for round 2 to read back."""
+    return Path(str(out_path) + ".findings")
 
-    The LAST standalone marker wins, for two reasons found by running this tool on itself. A
-    critique that discusses the transcript format quotes "[findings]" in its own reasoning, so
-    first-match returns the model's prose instead of its findings. And --out appends, so a reused
-    file holds several runs and first-match returns the oldest.
 
-    An earlier version skipped fenced blocks instead. That failed the same day: models emit
-    unbalanced fences constantly, one odd ``` left the parser believing it was inside a fence
-    forever, every marker was skipped, and the fallback fed back the entire transcript - the exact
-    thing the docstring promised never happened. Counting fences in model prose cannot be trusted;
-    position can.
-
-    Returns None rather than the whole transcript when no marker is found. Feeding reasoning back
-    labelled as findings is worse than refusing to run.
-    """
-    lines = transcript_text.splitlines(keepends=True)
-    start = None
-    for i, line in enumerate(lines):
-        if line.strip() == "[findings]":
-            start = i + 1
-    if start is None:
-        return None
-    return "".join(lines[start:]).strip()
+# The transcript's [reasoning]/[findings] markers are for a human reading the file. Round 2 must
+# never parse them, and three attempts proved why: the model reproduces any marker it is shown,
+# and the source of this script is routinely pasted into briefs. First-match returned prose the
+# model had quoted in its reasoning. Fence-skipping broke on a single unbalanced ``` and silently
+# fell back to the whole transcript. Last-match was defeated by a critique that demonstrated the
+# bug by writing the marker inside its own findings - it dropped 130k of 137k characters and
+# reported success. There is no parse of model output that a model cannot break, so the findings
+# are written to a sidecar at the moment they are known and read back from there.
 
 
 def build_input(brief_path, sources, round2_path):
     parts = []
     if round2_path:
-        prev = findings_of(Path(round2_path).read_text())
-        if prev is None:
-            die(f"{round2_path} has no [findings] section, so there is nothing to feed back. "
-                f"It is probably an incomplete run - check its exit code and re-run round 1.")
+        sidecar = findings_path(round2_path)
+        prev = sidecar.read_text().strip()
         if not prev:
-            die(f"{round2_path} carries no findings to feed back")
+            die(f"{sidecar} is empty, so there is nothing to feed back")
         parts.append(
             "# Round 2\n\nYou reviewed an earlier version of this. Your findings are below,\n"
             "then the revision. Rule on ONE question first: did the revision actually close\n"
@@ -158,6 +147,9 @@ def sse_chunks(key, system, user, timeout):
         detail = " ".join(e.read().decode("utf-8", "replace")[:500].split())
         if e.code in (401, 403):
             raise CredentialError(f"HTTP {e.code}: {detail}") from None
+        if e.code == 402:
+            raise CredentialError(
+                f"HTTP 402: the key is valid but the account has no credit. {detail}") from None
         raise RuntimeError(f"HTTP {e.code} from {BASE_URL}: {detail}") from None
     # Fail closed on every path. A dropped frame and a finished critique must never have the
     # same observable shape - that is the whole contract this script exists to keep.
@@ -212,17 +204,32 @@ def stream(key, system, user, out_path, timeout):
     failure it is left as <out>.incomplete, named in the error, and --out is untouched.
     """
     partial = Path(str(out_path) + ".partial")
-    out = open(partial, "w")
-    live = open(LIVE_LOG, "a")
+    # O_NOFOLLOW: a pre-existing <out>.partial that is a symlink to --out would otherwise be
+    # followed, and a mid-stream failure would write straight into the file this all exists to
+    # keep clean. O_TRUNC because a stale partial from an earlier crash is not this run's.
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    out = os.fdopen(fd, "w")
+    live = open(LIVE_LOG, "a") if LIVE_LOG else None
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    for f in (out, live):
-        f.write(f"\n===== {stamp} {MODEL} =====\n")
+    header = f"\n===== {stamp} {MODEL} =====\n"
+    out.write(header)
+
+    def to_live(t):
+        """Best effort. A full disk on the watch log must never fail a critique."""
+        if live is None:
+            return
+        try:
+            live.write(t)
+        except OSError:
+            pass
+
+    to_live(header)
 
     def emit(t):
         print(t, end="", flush=True)
-        for f in (out, live):
-            f.write(t)
+        out.write(t)
         out.flush()
+        to_live(t)
 
     content, reasoning_chars, usage, in_reasoning = [], 0, None, False
     try:
@@ -253,13 +260,15 @@ def stream(key, system, user, out_path, timeout):
     except BaseException:
         emit("\n")
         out.close()
-        live.close()
+        if live:
+            live.close()
         broken = Path(str(out_path) + ".incomplete")
         partial.replace(broken)
         raise
     emit("\n")
     out.close()
-    live.close()
+    if live:
+        live.close()
     return "".join(content), reasoning_chars, usage, partial
 
 
@@ -282,8 +291,13 @@ def main():
         die(f"no such brief: {args.brief}")
     if not Path(args.system).is_file():
         die(f"no review prose at {args.system}")
-    if args.round2 and not Path(args.round2).is_file():
-        die(f"no such round 2 transcript: {args.round2}")
+    if args.round2:
+        if not Path(args.round2).is_file():
+            die(f"no such round 2 transcript: {args.round2}")
+        if not findings_path(args.round2).is_file():
+            die(f"{args.round2} has no {findings_path(args.round2).name} beside it, so its "
+                f"findings were never recorded. Only a run that exited 0 writes one - check "
+                f"whether round 1 actually succeeded, and re-run it if not.")
     out = Path(args.out)
     if out.is_dir():
         die(f"--out is a directory: {out}")
@@ -327,6 +341,8 @@ def main():
     with open(out, "a") as dst:
         dst.write(partial.read_text())
     partial.unlink()
+    # The findings, exactly as received, for --round2 to read back without parsing anything.
+    findings_path(out).write_text(content)
     print(f"critique: findings written to {out}")
 
 
