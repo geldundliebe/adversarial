@@ -42,6 +42,10 @@ MAX_INPUT_BYTES = 400_000      # ~100k tokens; beyond this the call fails mid-ru
 DEFAULT_TIMEOUT = 900          # an unattended hang is a silent failure, so bound it
 
 
+class CredentialError(Exception):
+    """A rejected key. Exit 2, because it is the user's setup and not a transport failure."""
+
+
 def die(msg, code=2):
     print(f"critique: ERROR - {msg}", file=sys.stderr)
     sys.exit(code)
@@ -64,32 +68,39 @@ def api_key():
 
 
 def findings_of(transcript_text):
-    """The findings half of a previous transcript, for round 2. Reasoning is not fed back.
+    """The findings half of a previous transcript, for round 2, or None if it has none.
 
-    Fenced blocks are skipped, because a critique OF this script quotes its own markers: a run
-    on 2026-08-31 reasoned about the transcript format, printed "[findings]" inside a fenced
-    example on line 785, and a plain first-match regex fed 560 lines of reasoning into round 2
-    while the docstring promised it had not. Only a marker alone on its own line, outside every
-    fence, is a marker - the same rule the pre-flight gate had to learn about its own.
+    The LAST standalone marker wins, for two reasons found by running this tool on itself. A
+    critique that discusses the transcript format quotes "[findings]" in its own reasoning, so
+    first-match returns the model's prose instead of its findings. And --out appends, so a reused
+    file holds several runs and first-match returns the oldest.
+
+    An earlier version skipped fenced blocks instead. That failed the same day: models emit
+    unbalanced fences constantly, one odd ``` left the parser believing it was inside a fence
+    forever, every marker was skipped, and the fallback fed back the entire transcript - the exact
+    thing the docstring promised never happened. Counting fences in model prose cannot be trusted;
+    position can.
+
+    Returns None rather than the whole transcript when no marker is found. Feeding reasoning back
+    labelled as findings is worse than refusing to run.
     """
-    fenced, start = False, None
-    for i, line in enumerate(transcript_text.splitlines(keepends=True)):
-        stripped = line.strip()
-        if stripped.startswith("```"):
-            fenced = not fenced
-            continue
-        if not fenced and stripped == "[findings]":
+    lines = transcript_text.splitlines(keepends=True)
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip() == "[findings]":
             start = i + 1
-            break
     if start is None:
-        return transcript_text.strip()
-    return "".join(transcript_text.splitlines(keepends=True)[start:]).strip()
+        return None
+    return "".join(lines[start:]).strip()
 
 
 def build_input(brief_path, sources, round2_path):
     parts = []
     if round2_path:
         prev = findings_of(Path(round2_path).read_text())
+        if prev is None:
+            die(f"{round2_path} has no [findings] section, so there is nothing to feed back. "
+                f"It is probably an incomplete run - check its exit code and re-run round 1.")
         if not prev:
             die(f"{round2_path} carries no findings to feed back")
         parts.append(
@@ -145,6 +156,8 @@ def sse_chunks(key, system, user, timeout):
     except urllib.error.HTTPError as e:
         # The body carries the real reason - a bad key, no credit, a rejected parameter.
         detail = " ".join(e.read().decode("utf-8", "replace")[:500].split())
+        if e.code in (401, 403):
+            raise CredentialError(f"HTTP {e.code}: {detail}") from None
         raise RuntimeError(f"HTTP {e.code} from {BASE_URL}: {detail}") from None
     # Fail closed on every path. A dropped frame and a finished critique must never have the
     # same observable shape - that is the whole contract this script exists to keep.
@@ -190,8 +203,16 @@ def sse_chunks(key, system, user, timeout):
 
 
 def stream(key, system, user, out_path, timeout):
-    """Return (content, reasoning_chars, usage). Transcript is written as it arrives."""
-    out = open(out_path, "a")
+    """Stream to a .partial beside --out. Return (content, reasoning_chars, usage, partial).
+
+    --out is never written here. A truncated stream used to leave a file carrying a header,
+    [reasoning], [findings] and content - the exact shape of a finished critique - with the exit
+    code as the only difference, while SKILL.md tells the reader to go and read the file. The
+    caller promotes the partial only once the run is known to have produced a critique; on any
+    failure it is left as <out>.incomplete, named in the error, and --out is untouched.
+    """
+    partial = Path(str(out_path) + ".partial")
+    out = open(partial, "w")
     live = open(LIVE_LOG, "a")
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
     for f in (out, live):
@@ -229,11 +250,17 @@ def stream(key, system, user, out_path, timeout):
             if piece:
                 emit(piece)
                 content.append(piece)
-    finally:
+    except BaseException:
         emit("\n")
         out.close()
         live.close()
-    return "".join(content), reasoning_chars, usage
+        broken = Path(str(out_path) + ".incomplete")
+        partial.replace(broken)
+        raise
+    emit("\n")
+    out.close()
+    live.close()
+    return "".join(content), reasoning_chars, usage, partial
 
 
 def main():
@@ -249,10 +276,19 @@ def main():
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds")
     args = ap.parse_args()
 
+    # Every usage error is settled before the call. A bad --out path used to surface after the
+    # model had already been paid for, reported as "the API call failed" with the API's exit code.
     if not Path(args.brief).is_file():
         die(f"no such brief: {args.brief}")
     if not Path(args.system).is_file():
         die(f"no review prose at {args.system}")
+    if args.round2 and not Path(args.round2).is_file():
+        die(f"no such round 2 transcript: {args.round2}")
+    out = Path(args.out)
+    if out.is_dir():
+        die(f"--out is a directory: {out}")
+    if not out.parent.is_dir():
+        die(f"--out points into a directory that does not exist: {out.parent}")
     system = Path(args.system).read_text()
     user = build_input(args.brief, args.source, args.round2)
 
@@ -262,9 +298,14 @@ def main():
           + (f", {len(args.source)} source file(s)" if args.source else "")
           + (", round 2" if args.round2 else ""))
     try:
-        content, reasoning_chars, usage = stream(key, system, user, args.out, args.timeout)
+        content, reasoning_chars, usage, partial = stream(key, system, user, out, args.timeout)
+    except CredentialError as e:
+        die(f"the API rejected the key: {e}\n"
+            f"  Check DEEPSEEK_API_KEY, or the {KEYCHAIN_SERVICE!r} Keychain entry.")
     except Exception as e:
-        die(f"the API call failed: {type(e).__name__}: {e}", code=4)
+        die(f"the API call failed: {type(e).__name__}: {e}\n"
+            f"  The partial transcript is at {str(out) + '.incomplete'} - it is NOT a verdict.",
+            code=4)
 
     if usage:
         print(f"critique: {usage.get('prompt_tokens')} in / "
@@ -274,11 +315,19 @@ def main():
     # and returns nothing. Two of four calls did this on 2026-08-29, and the harness of the day
     # wrote a transcript and exited 0, so three failures were reported as successes.
     if not content.strip():
+        broken = Path(str(out) + ".incomplete")
+        partial.replace(broken)
         die(f"the model returned no answer - {reasoning_chars:,} characters of reasoning and "
             f"empty content. This is a transport failure, not a verdict. Re-run it; the same "
-            f"input has succeeded on retry.", code=3)
+            f"input has succeeded on retry.\n"
+            f"  The reasoning is at {broken}, kept out of {out} so a later --round2 cannot "
+            f"mistake it for findings.", code=3)
 
-    print(f"critique: findings written to {args.out}")
+    # Only now does --out see anything. Append, because a transcript may hold several rounds.
+    with open(out, "a") as dst:
+        dst.write(partial.read_text())
+    partial.unlink()
+    print(f"critique: findings written to {out}")
 
 
 if __name__ == "__main__":
