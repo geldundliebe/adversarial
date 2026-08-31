@@ -35,7 +35,8 @@ from pathlib import Path
 MODEL = "deepseek-reasoner"
 BASE_URL = "https://api.deepseek.com"
 KEYCHAIN_SERVICE = "deepseek-api-key"
-PROMPT_FILE = Path.home() / ".claude" / "critique-prompt.md"
+# Beside the script, so the skill folder is self-contained wherever it is copied.
+PROMPT_FILE = Path(__file__).resolve().parent / "critique-prompt.md"
 LIVE_LOG = Path("/tmp/critique-live.log")
 MAX_INPUT_BYTES = 400_000      # ~100k tokens; beyond this the call fails mid-run
 DEFAULT_TIMEOUT = 900          # an unattended hang is a silent failure, so bound it
