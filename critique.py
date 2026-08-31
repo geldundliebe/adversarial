@@ -27,6 +27,8 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -61,9 +63,26 @@ def api_key():
 
 
 def findings_of(transcript_text):
-    """The findings half of a previous transcript, for round 2. Reasoning is not fed back."""
-    m = re.search(r"^\[findings\]\s*$(.*)", transcript_text, re.M | re.S)
-    return (m.group(1) if m else transcript_text).strip()
+    """The findings half of a previous transcript, for round 2. Reasoning is not fed back.
+
+    Fenced blocks are skipped, because a critique OF this script quotes its own markers: a run
+    on 2026-08-31 reasoned about the transcript format, printed "[findings]" inside a fenced
+    example on line 785, and a plain first-match regex fed 560 lines of reasoning into round 2
+    while the docstring promised it had not. Only a marker alone on its own line, outside every
+    fence, is a marker - the same rule the pre-flight gate had to learn about its own.
+    """
+    fenced, start = False, None
+    for i, line in enumerate(transcript_text.splitlines(keepends=True)):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+            continue
+        if not fenced and stripped == "[findings]":
+            start = i + 1
+            break
+    if start is None:
+        return transcript_text.strip()
+    return "".join(transcript_text.splitlines(keepends=True)[start:]).strip()
 
 
 def build_input(brief_path, sources, round2_path):
@@ -95,13 +114,82 @@ def build_input(brief_path, sources, round2_path):
     return text
 
 
-def stream(client, system, user, out_path, timeout):
-    """Return (content, reasoning_chars, usage). Transcript is written as it arrives."""
-    resp = client.chat.completions.create(
-        model=MODEL,
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        temperature=0, stream=True, stream_options={"include_usage": True}, timeout=timeout,
+def sse_chunks(key, system, user, timeout):
+    """POST the completion and yield each streamed JSON chunk as a dict.
+
+    Stdlib only, deliberately. The whole install instruction for this script is "put your
+    DeepSeek token here"; a pip dependency would put a package manager in front of that
+    sentence, and on macOS an externally-managed-environment error in front of the package
+    manager. The API is a single POST returning server-sent events, so urllib is enough.
+
+    `timeout` bounds each socket read, not the whole run - the guard that matters here is a
+    stream that stops producing chunks, not one that takes a long time to finish.
+    """
+    body = json.dumps({
+        "model": MODEL,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user}],
+        "temperature": 0,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{BASE_URL}/chat/completions", data=body,
+        headers={"Authorization": f"Bearer {key}",
+                 "Content-Type": "application/json",
+                 "Accept": "text/event-stream"},
     )
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        # The body carries the real reason - a bad key, no credit, a rejected parameter.
+        detail = " ".join(e.read().decode("utf-8", "replace")[:500].split())
+        raise RuntimeError(f"HTTP {e.code} from {BASE_URL}: {detail}") from None
+    # Fail closed on every path. A dropped frame and a finished critique must never have the
+    # same observable shape - that is the whole contract this script exists to keep.
+    def parse(payload):
+        try:
+            return json.loads(payload)
+        except ValueError:
+            raise RuntimeError(
+                "a streamed frame was not valid JSON, so the reply is incomplete. This is a "
+                f"transport failure, not a verdict. Frame began: {payload[:120]!r}") from None
+
+    with resp:
+        data_lines, done = [], False
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            if line.startswith("data:"):
+                # One SSE event may span several data: lines, joined with newlines. Exactly one
+                # leading space is part of the framing; any further whitespace is payload.
+                chunk = line[5:]
+                data_lines.append(chunk[1:] if chunk.startswith(" ") else chunk)
+                continue
+            if line:
+                continue                      # event:, id:, retry:, ": " comments - unused here
+            if not data_lines:
+                continue                      # blank line with nothing pending
+            payload, data_lines = "\n".join(data_lines), []
+            if payload == "[DONE]":
+                done = True
+                break
+            yield parse(payload)
+        else:
+            # The body ended without a blank line to close the last event.
+            if data_lines:
+                payload = "\n".join(data_lines)
+                if payload == "[DONE]":
+                    done = True
+                else:
+                    yield parse(payload)
+        if not done:
+            raise RuntimeError(
+                "the stream ended without a [DONE] frame, so the reply is truncated. This is a "
+                "transport failure, not a verdict. Re-run it.")
+
+
+def stream(key, system, user, out_path, timeout):
+    """Return (content, reasoning_chars, usage). Transcript is written as it arrives."""
     out = open(out_path, "a")
     live = open(LIVE_LOG, "a")
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -116,15 +204,16 @@ def stream(client, system, user, out_path, timeout):
 
     content, reasoning_chars, usage, in_reasoning = [], 0, None, False
     try:
-        for chunk in resp:
-            if getattr(chunk, "usage", None):
-                usage = chunk.usage
-            if not chunk.choices:
-                continue
-            d = chunk.choices[0].delta
+        for chunk in sse_chunks(key, system, user, timeout):
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue                      # the usage-only final frame carries no choices
+            d = choices[0].get("delta") or {}
             # deepseek-reasoner streams chain-of-thought on its own field. Show it, but it is
             # never the answer - a run can spend its whole budget here and return nothing.
-            r = getattr(d, "reasoning_content", None)
+            r = d.get("reasoning_content")
             if r:
                 if not in_reasoning:
                     emit("\n[reasoning]\n")
@@ -132,7 +221,7 @@ def stream(client, system, user, out_path, timeout):
                 reasoning_chars += len(r)
                 emit(r)
                 continue
-            piece = d.content or ""
+            piece = d.get("content") or ""
             if piece and in_reasoning:
                 emit("\n\n[findings]\n")
                 in_reasoning = False
@@ -166,19 +255,19 @@ def main():
     system = Path(args.system).read_text()
     user = build_input(args.brief, args.source, args.round2)
 
-    from openai import OpenAI
-    client = OpenAI(api_key=api_key(), base_url=BASE_URL)
+    key = api_key()
 
     print(f"critique: {MODEL}, {len(user.encode()):,} bytes in"
           + (f", {len(args.source)} source file(s)" if args.source else "")
           + (", round 2" if args.round2 else ""))
     try:
-        content, reasoning_chars, usage = stream(client, system, user, args.out, args.timeout)
+        content, reasoning_chars, usage = stream(key, system, user, args.out, args.timeout)
     except Exception as e:
         die(f"the API call failed: {type(e).__name__}: {e}", code=4)
 
     if usage:
-        print(f"critique: {usage.prompt_tokens} in / {usage.completion_tokens} out tokens")
+        print(f"critique: {usage.get('prompt_tokens')} in / "
+              f"{usage.get('completion_tokens')} out tokens")
 
     # The failure this exists to catch: a run that spends its whole budget in reasoning_content
     # and returns nothing. Two of four calls did this on 2026-08-29, and the harness of the day
