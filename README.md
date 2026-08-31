@@ -1,7 +1,30 @@
 # adversarial
 
-An adversarial critic that reviews your work before you commit to it, run by a model from a
-**different family** than the one that wrote it.
+A critic that attacks your work before you commit to it, run by a model from a different family
+than the one that wrote it.
+
+## What it does
+
+`critique.py` sends a brief to `deepseek-reasoner` and writes the reply to a transcript. The reply
+is not an approval — the model is instructed to find the reasons the work is wrong. Round two
+sends the revision back and rules on whether the findings were closed or papered over.
+
+Sample, from a run against this repo's own streaming code:
+
+> **1. Exit 0 does not require the stream to have completed. (V)**
+> If the loop ends without ever seeing `[DONE]`, the generator just ends normally, and `main()`
+> exits 0 whenever `content.strip()` is non-empty. A truncated response reads as a finished
+> critique.
+
+The `(V)` marks that claim as verified against pasted source rather than inferred. The prompt
+requires that marking on every claim. That run found three real bugs; all three were fixed.
+
+## Why
+
+A model reviewing its own output shares its own blind spots — the same training, the same habits,
+the same things it finds obviously fine. A flaw the generator cannot see is not a flaw it will
+catch. So the work is written by Claude and attacked by DeepSeek, and the disagreement is the
+product.
 
 Anthropic describes the underlying pattern in
 [Building Effective Agents](https://www.anthropic.com/engineering/building-effective-agents):
@@ -9,24 +32,95 @@ Anthropic describes the underlying pattern in
 > In the evaluator-optimizer workflow, one LLM call generates a response while another provides
 > evaluation and feedback in a loop.
 
-and says it fits
+The different-family requirement is not Anthropic's — it is this project's addition, and it is the
+reason the tool exists rather than a prompt asking Claude to check its own work.
 
-> when we have clear evaluation criteria, and when iterative refinement provides measurable value.
+## When
 
-**The different-family part is mine, not Anthropic's**, and it is the whole reason this exists.
-A model reviewing its own output shares its blind spots: the same training, the same habits, the
-same things it finds obviously fine. A flaw the generator cannot see is not a flaw it will catch.
-So the work is written by Claude and attacked by DeepSeek, and the disagreement is the product.
+Before anything expensive to reverse: a schema about to be created, a plan about to be executed, an
+architecture about to be committed to, a finding about to be acted on.
 
-It is not a second opinion that makes you feel better. It is prompted to find the reasons you are
-wrong, and it is good at it.
+Not for a typo, a rename, or anything a test already proves.
 
-## The prompt, in full
+## How
 
-This is exactly what gets sent as the system prompt on every call. It is the whole product — the
-Python around it just moves bytes. It lives in
-[`skills/adversarial-critique/critique-prompt.md`](skills/adversarial-critique/critique-prompt.md);
-edit that file and the tool changes.
+### 1. Get a key
+
+From [platform.deepseek.com](https://platform.deepseek.com) → **API keys**. DeepSeek is **prepaid**,
+so add credit at the same time.
+
+```bash
+# macOS (zsh) → ~/.zshrc          Linux / WSL → ~/.bashrc
+echo 'export DEEPSEEK_API_KEY="sk-your-key-here"' >> ~/.zshrc
+```
+
+Open a new terminal, then confirm with `echo $DEEPSEEK_API_KEY`. It must print in the shell Claude
+Code starts from, which is why it belongs in the profile and not in one terminal window.
+
+<details>
+<summary>macOS alternative: the Keychain</summary>
+
+The key lives encrypted instead of in a readable dotfile. The env var is checked first, this
+second. macOS only.
+
+```bash
+security add-generic-password -s deepseek-api-key -a $USER -w
+```
+</details>
+
+### 2. Install
+
+```bash
+git clone https://github.com/geldundliebe/adversarial.git
+mkdir -p ~/.claude/skills
+cp -r adversarial/skills/adversarial-critique ~/.claude/skills/
+```
+
+Restart Claude Code. That is the whole install — script, prompt and skill are one folder and travel
+together. To scope it to a single project instead, copy it to that repo's `.claude/skills/`.
+
+Without Claude Code, skip the copy and run the script from the clone. It needs Python 3 and nothing
+else.
+
+### 3. Confirm it works
+
+```bash
+cd adversarial/skills/adversarial-critique
+printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > /tmp/smoke.md
+python3 critique.py /tmp/smoke.md --out /tmp/smoke.log
+```
+
+Expect `[reasoning]`, then `[findings]`, then a token count.
+
+| instead | means |
+|---|---|
+| `no DEEPSEEK_API_KEY in the environment` | the key is not in this shell |
+| `HTTP 401 ... Your api key: ****0000 is invalid` | wrong or revoked key; the last four digits show which one was used |
+| `the model returned no answer` | a DeepSeek hiccup, not a setup problem. Run it again |
+
+### 4. Run it
+
+In Claude Code, say "pressure test this", "poke holes in this", or "red team it". Directly:
+
+```bash
+python3 critique.py BRIEF.md --out round1.md --source thing_being_reviewed.py
+python3 critique.py REVISED.md --out round2.md --round2 round1.md
+```
+
+Two rounds, then stop. A third means the premise is wrong, not the wording.
+
+A brief that pastes real source with `--source`, states what was already decided, and asks numbered
+specific questions produces findings. One that describes code in prose produces generalities.
+`SKILL.md` covers this in full.
+
+An exit code is never a verdict: `2` is the brief or the key, `3` is the model returning nothing,
+`4` is the API. Only `0` means a critique happened.
+
+Roughly 3,500 tokens in and 36,000 out for a 200-line file. The reasoning is most of the cost.
+
+## The prompt
+
+Sent as the system prompt on every call. This is the product; the Python moves bytes.
 
 <!-- prompt:begin -- generated by tools/sync-readme.py, do not edit by hand -->
 
@@ -63,190 +157,12 @@ Rules of engagement, and the first one is the one that makes you useful:
 
 <!-- prompt:end -->
 
-## What it looks like
+## Files
 
-Thirty minutes before writing this, I replaced an SDK dependency with hand-rolled streaming and
-asked the critic to attack it. It found three real bugs in code that had already passed its tests:
-
-> ## 1. Exit 0 does not require the stream to have completed. (V)
->
-> But if the `for raw in resp` loop ends without ever seeing `[DONE]`, the generator just ends
-> normally. `stream()` returns normally, and `main()` exits 0 whenever `content.strip()` is
-> non-empty.
->
-> Concrete case: the response body is `data: {"choices":[{"delta":{"content":"some critique"}}]}`
-> followed by EOF, no `[DONE]`. The script writes a transcript and exits 0.
->
-> What must change: track `done = False`; on `[DONE]`, set it; after the loop,
-> `if not done: raise RuntimeError("stream ended before [DONE]")`.
-
-Note the `(V)`. Every claim is marked **verified** against the pasted source or **inferred** — the
-prompt demands it, because an unmarked inference presented as fact costs you more to check than to
-have thought it through yourself. All three findings were real. I fixed all three.
-
-## Give it your DeepSeek key
-
-The tool talks to one API and needs one key. Get it from
-[platform.deepseek.com](https://platform.deepseek.com) → **API keys**. DeepSeek is **prepaid**, so
-add a few euros of credit at the same time.
-
-Put the key in your shell profile so every terminal has it:
-
-```bash
-# macOS (zsh)  → ~/.zshrc
-# Linux / WSL  → ~/.bashrc
-echo 'export DEEPSEEK_API_KEY="sk-your-key-here"' >> ~/.zshrc
-```
-
-Then open a new terminal, or run `source ~/.zshrc` in the one you have.
-
-**Check it before you rely on it:**
-
-```bash
-echo $DEEPSEEK_API_KEY        # should print your key, not an empty line
-```
-
-This matters for Claude Code specifically: Claude Code starts its shell from your profile, so a key
-exported there is visible to the skill. A key you only typed into one terminal window is not.
-
-<details>
-<summary>On macOS you can use the Keychain instead of a plain env var</summary>
-
-The key then lives encrypted rather than in a readable dotfile. The tool checks the env var first
-and falls back to this:
-
-```bash
-security add-generic-password -s deepseek-api-key -a $USER -w
-```
-
-It prompts for the key without echoing it. macOS only — `security` does not exist elsewhere.
-</details>
-
-## Install the skill
-
-**If you use Claude Code:**
-
-```bash
-git clone https://github.com/YOU/adversarial.git
-mkdir -p ~/.claude/skills
-cp -r adversarial/skills/adversarial-critique ~/.claude/skills/
-```
-
-That is the whole install — the skill, the script and the prompt are one folder and travel
-together. Restart Claude Code so it picks the skill up.
-
-> **Personal or per-project?** `~/.claude/skills/` makes it available in every project. To scope it
-> to one repo instead, copy it to that repo's `.claude/skills/` — useful if you want teammates to
-> get it from the checkout.
-
-**If you do not use Claude Code:** the script is standalone and has no dependencies beyond Python 3.
-Skip the copy and run it from the clone; everything in *Firing it* works the same, you just type the
-command yourself instead of asking Claude to.
-
-**Check it works.** This costs a fraction of a cent and proves the key, the network and the prompt
-file are all good:
-
-```bash
-cd adversarial/skills/adversarial-critique
-printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > /tmp/smoke.md
-python3 critique.py /tmp/smoke.md --out /tmp/smoke-transcript.md
-```
-
-You should see `[reasoning]`, then `[findings]`, then a token count. If instead you get:
-
-| what you see | what it means |
+| file | why it exists |
 |---|---|
-| `no DEEPSEEK_API_KEY in the environment` | the key is not in this shell — see above |
-| `HTTP 401 ... Authentication Fails, Your api key: ****0000 is invalid` | wrong or revoked key; the last four digits tell you which one it used |
-| `the model returned no answer` | a known DeepSeek hiccup, not your setup. Run it again |
-
-## What the skill adds
-
-The script alone is a CLI tool: you write a brief, you run it, you read a transcript. The skill is
-what makes Claude *reach for it on its own* — before a hard-to-undo decision, before building a
-design nobody has argued with, before you commit to a schema you will be stuck with. It also carries
-the part that is not obvious: how to write a brief that produces findings instead of generalities,
-and how to read a result that is confidently wrong about facts while being right about the hazard.
-
-Say any of these and Claude will use it:
-
-> "pressure test this" · "poke holes in this" · "red team it" · "argue against this" ·
-> "get a second opinion" · "check my reasoning"
-
-It should also fire unprompted before anything expensive to undo. If it does not, name it:
-*"run this past the adversarial critique."*
-
-## Firing it
-
-**Round one.** What separates a useful critique from a page of generalities is entirely in the
-brief, and it follows five rules:
-
-1. **Paste the real source, never describe it.** `--source FILE` pastes a file verbatim. Ruling on
-   a description produces confident, wrong findings; ruling on source produces *"the plan
-   mischaracterises the code"* — the most valuable thing this tool ever tells you.
-2. **Say what you already decided and why.** Otherwise round two re-argues ground you settled.
-3. **Ask numbered, specific questions.** "Attack this" returns generalities. "Construct a concrete
-   bypass of X" returns a bypass.
-4. **Name your own threat model and invite attack on it.** The framing is usually what is wrong.
-5. **One subject per brief.** Focused briefs beat one big brief every time — a 30k-token brief
-   produced weaker findings than four small ones.
-
-```bash
-python3 critique.py BRIEF.md --out round1.md --source thing_being_reviewed.py
-```
-
-**Round two — the part people skip, and where the value is.** You revise based on round one, then
-send the revision back with the critic's own findings attached. It rules on one question before
-anything else: *did the revision actually close these, or paper over them?*
-
-```bash
-python3 critique.py REVISED_BRIEF.md --out round2.md --round2 round1.md
-```
-
-Only the previous `[findings]` are fed back, never the reasoning — the script handles that.
-
-**Then stop.** Two rounds. If a third feels necessary, the premise is wrong, not the wording.
-
-> **A Claude Code specific warning:** do not hand a critique to a subagent whose only report is its
-> reply. Three critiques were lost that way while their transcripts sat on disk the whole time. The
-> transcript is the artifact — always `--out` to a real file and read that.
-
-## Reading the result
-
-- **Judgement is good; facts are not.** Verify every factual claim against source before acting. It
-  has invented an import that did not exist, and been right about the real hazard in the same
-  paragraph.
-- **Unmarked inference is the failure mode.** The prompt demands per-claim verified-vs-inferred
-  marking. When a finding is not marked, treat it as inferred.
-- **A finding that is wrong about your design can still be right about the system.** Check what it
-  looked at, not just what it concluded.
-- **Concessions are information.** It conceding a point it attacked in round one is worth more than
-  a fresh finding.
-
-## When it fails
-
-Exit codes are deliberately not verdicts. A transport failure must never be readable as an
-adversarial ruling.
-
-| exit | meaning |
-|---|---|
-| `0` | a critique was produced |
-| `2` | your brief or your credentials — the critic never ran |
-| `3` | the model spent its whole budget reasoning and returned nothing. **Not a verdict.** Re-run it; the same input succeeds |
-| `4` | the API failed, timed out, or returned a truncated stream. **Not a verdict.** |
-
-## What costs what
-
-A full critique of a 200-line script: roughly **3,500 tokens in, 36,000 out**. The reasoning is most
-of the bill. The smoke test above is about 500 in, 70 out.
-
-## What is in here
-
-```
-skills/adversarial-critique/
-  SKILL.md              what Claude reads to know when and how to use this
-  critique.py           the tool. stdlib only, no dependencies
-  critique-prompt.md    the system prompt. edit this, not the script
-tools/
-  sync-readme.py        regenerates the prompt block above from that file
-```
+| `skills/adversarial-critique/critique-prompt.md` | the system prompt. The whole product. Edit this to change what the critic does |
+| `skills/adversarial-critique/critique.py` | sends the brief, streams the reply to a transcript, and fails loudly rather than letting a truncated stream look like a finished critique. Python 3 standard library only |
+| `skills/adversarial-critique/SKILL.md` | what Claude Code reads to know when to reach for the critic unprompted, and how to read what comes back |
+| `tools/sync-readme.py` | regenerates the prompt block above from `critique-prompt.md`, so the copy in this README cannot drift from the file. `--check` exits 1 if it has |
+| `README.md` | this file |
