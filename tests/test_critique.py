@@ -84,22 +84,25 @@ def test_out_is_never_written_by_a_failed_run():
             check("truncated run raises", True)
         check("--out is untouched by a failed run", out.read_text() == "PRE-EXISTING\n")
         check("the partial is kept as .incomplete", Path(str(out) + ".incomplete").is_file())
-        check("no .partial is left behind", not Path(str(out) + ".partial").exists())
+        check("no .partial is left behind", not list(Path(d).glob("*.partial")))
 
 
-def test_partial_does_not_follow_a_symlink():
-    print("\nA .partial symlinked at --out must not be followed")
+def test_temp_files_are_unique_and_unhijackable():
+    print("\nTemp names - a fixed one let concurrent runs corrupt --out")
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "round1.md"
         out.write_text("PRE-EXISTING\n")
+        # A planted file at the old fixed name must simply be ignored, not written through.
         os.symlink(out, Path(str(out) + ".partial"))
-        fake_stream(frame('{"content":"hi"}') + DONE)
-        try:
-            c.stream("k", "s", "u", out, 1)
-            wrote_through = out.read_text() != "PRE-EXISTING\n"
-        except OSError:
-            wrote_through = False                                  # O_NOFOLLOW refused: correct
-        check("--out is not written through the symlink", not wrote_through)
+        fake_stream(frame('{"content":"hi [V]"}') + DONE)
+        _, _, _, first = c.stream("k", "s", "u", out, 1)
+        check("--out is untouched by a planted .partial symlink",
+              out.read_text() == "PRE-EXISTING\n")
+        fake_stream(frame('{"content":"hi again [V]"}') + DONE)
+        _, _, _, second = c.stream("k", "s", "u", out, 1)
+        check("each run gets its own partial", first != second, f"{first.name} vs {second.name}")
+        check("the partial is not the guessable name",
+              first.name != "round1.md.partial" and second.name != "round1.md.partial")
 
 
 def test_findings_survive_a_model_that_writes_the_marker():
@@ -140,10 +143,78 @@ def test_usage_errors_exit_2_before_the_api_call():
         check("...and says why", "never recorded" in err, err.strip()[:60])
 
 
+def run_main(argv, body):
+    """Drive main() in-process against a faked stream. Returns (exit_code, ...)."""
+    fake_stream(body)
+    os.environ["DEEPSEEK_API_KEY"] = "sk-fake"
+    old_argv = sys.argv
+    sys.argv = ["critique.py"] + argv
+    try:
+        c.main()
+        return 0
+    except SystemExit as e:
+        return e.code or 0
+    finally:
+        sys.argv = old_argv
+
+
+def test_marking_detection():
+    print("\nMarking - the protocol the reader is told to rely on")
+    # Patterns taken from real transcripts, not invented.
+    # Sentence-case prose is how the model actually marks; an uppercase-only pattern
+    # rejected a real 18k-token critique that had marked 28 claims.
+    for token in ("[V]", "**[I]**", "(V)", "VERIFIED", "Verified in the pasted source",
+                  "INFERRED", "inferred from", "[X]"):
+        check(f"{token} counts as a marking", c.is_marked(f"a claim {token} and prose"))
+    check("plain prose is unmarked", not c.is_marked("This is wrong because the loop exits early."))
+
+
+def test_unmarked_reply_is_visible_and_gateable():
+    print("\nAn unmarked reply must be visible in the artifact, and gateable")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        brief = d / "b.md"; brief.write_text("# Brief\n\nhi\n")
+        out = d / "r.md"
+        unmarked = frame('{"content":"It is fine."}') + DONE
+        rc = run_main([str(brief), "--out", str(out)], unmarked)
+        check("an unmarked reply still exits 0 by default", rc == 0, f"got {rc}")
+        check("the transcript carries an [unmarked] notice", "[unmarked]" in out.read_text())
+        check("a sidecar is still written", c.findings_path(out).is_file())
+
+        out2 = d / "r2.md"
+        rc = run_main([str(brief), "--out", str(out2), "--require-marking"], unmarked)
+        check("--require-marking exits 5", rc == 5, f"got {rc}")
+        check("...and writes no sidecar, so round 2 cannot use it",
+              not c.findings_path(out2).is_file())
+        check("...but keeps the critique for a human to read", "It is fine." in out2.read_text())
+
+        out3 = d / "r3.md"
+        rc = run_main([str(brief), "--out", str(out3), "--require-marking"],
+                      frame('{"content":"The loop exits early. [V]"}') + DONE)
+        check("a marked reply passes --require-marking", rc == 0, f"got {rc}")
+
+
+def test_promotion_is_atomic():
+    print("\nPromotion - a crash must leave the old file or the new one, never a half")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        brief = d / "b.md"; brief.write_text("# Brief\n\nhi\n")
+        out = d / "r.md"; out.write_text("ROUND ONE\n")
+        rc = run_main([str(brief), "--out", str(out)],
+                      frame('{"content":"round two [V]"}') + DONE)
+        text = out.read_text()
+        check("promotion preserves what was already there", text.startswith("ROUND ONE\n"), rc)
+        check("promotion appends the new run", "round two [V]" in text)
+        check("no .promote temp is left behind", not list(d.glob("*.promote")))
+        check("no .partial is left behind", not list(d.glob("*.partial")))
+
+
 for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
-          test_partial_does_not_follow_a_symlink,
+          test_temp_files_are_unique_and_unhijackable,
           test_findings_survive_a_model_that_writes_the_marker,
-          test_usage_errors_exit_2_before_the_api_call):
+          test_usage_errors_exit_2_before_the_api_call,
+          test_marking_detection, test_unmarked_reply_is_visible_and_gateable,
+          test_promotion_is_atomic):
     t()
 
 print()
