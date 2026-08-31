@@ -47,7 +47,8 @@ Not for a typo, a rename, or anything a test already proves.
 ### 1. Get a key
 
 From [platform.deepseek.com](https://platform.deepseek.com) → **API keys**. DeepSeek is **prepaid**,
-so add credit at the same time.
+so add credit at the same time. Besides the key you need Python 3 and `git`; nothing else, and
+nothing to `pip install`.
 
 ```bash
 # macOS (zsh) → ~/.zshrc          Linux / WSL → ~/.bashrc
@@ -84,10 +85,11 @@ else.
 
 ### 3. Confirm it works
 
+Run it against the **installed** copy, so this still works after the clone is deleted:
+
 ```bash
-cd adversarial/skills/adversarial-critique
 printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > /tmp/smoke.md
-python3 critique.py /tmp/smoke.md --out /tmp/smoke.log
+python3 ~/.claude/skills/adversarial-critique/critique.py /tmp/smoke.md --out /tmp/smoke.log
 ```
 
 Expect `[reasoning]`, then `[findings]`, then a token count.
@@ -103,8 +105,10 @@ Expect `[reasoning]`, then `[findings]`, then a token count.
 In Claude Code, say "pressure test this", "poke holes in this", or "red team it". Directly:
 
 ```bash
-python3 critique.py BRIEF.md --out round1.md --source thing_being_reviewed.py
-python3 critique.py REVISED.md --out round2.md --round2 round1.md
+CRITIQUE=~/.claude/skills/adversarial-critique/critique.py
+
+python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
+python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
 
 Two rounds, then stop. A third means the premise is wrong, not the wording.
@@ -113,10 +117,13 @@ A brief that pastes real source with `--source`, states what was already decided
 specific questions produces findings. One that describes code in prose produces generalities.
 `SKILL.md` covers this in full.
 
-An exit code is never a verdict: `2` is the brief or the key, `3` is the model returning nothing,
-`4` is the API. Only `0` means a critique happened.
+An exit code is never a verdict: `2` is your setup — the brief, the key, a bad path; `3` is the
+model returning nothing; `4` is the API or a truncated stream. Only `0` writes to `--out` at all.
+A failed run leaves its partial transcript at `<out>.incomplete`, so a broken stream can never be
+mistaken for a finished critique.
 
-Roughly 3,500 tokens in and 36,000 out for a 200-line file. The reasoning is most of the cost.
+Roughly 3,500 tokens in and 36,000 out for a 200-line file, and **about five minutes**. The
+reasoning phase is most of both. It is not hung.
 
 ## The prompt
 

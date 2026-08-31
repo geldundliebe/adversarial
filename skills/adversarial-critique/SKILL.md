@@ -33,10 +33,18 @@ Do not use it to check a typo, a rename, or anything a test already proves.
 
 ## How to run it
 
+The script is not on `PATH`, and the working directory is the user's project rather than the
+skill folder, so invoke it by full path:
+
 ```bash
-python3 critique.py BRIEF.md --out round1.md --source thing_being_reviewed.py
-python3 critique.py REVISED.md --out round2.md --round2 round1.md
+CRITIQUE=~/.claude/skills/adversarial-critique/critique.py
+
+python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
+python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
+
+If the skill was installed into a single project instead, the path is
+`.claude/skills/adversarial-critique/critique.py` relative to that project's root.
 
 The review prose lives in `critique-prompt.md` beside the script. Change the prose there; the
 script only moves bytes.
