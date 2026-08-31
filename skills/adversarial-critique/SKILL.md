@@ -46,6 +46,10 @@ python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
 python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
 
+Add `--require-marking` to refuse a reply that marks no claim verified or inferred. Worth using
+whenever the findings will be acted on rather than read: it withholds the sidecar, so an unmarked
+critique cannot reach round two without someone looking at it.
+
 If the skill was installed into a single project instead, the path is
 `.claude/skills/adversarial-critique/critique.py` relative to that project's root.
 

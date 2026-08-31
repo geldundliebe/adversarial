@@ -1,0 +1,7 @@
+# Transcripts and their sidecars. Running the smoke test inside the clone should not
+# make the checkout dirty, and a critique of your own work is not this repo's content.
+*.findings
+*.incomplete
+*.partial
+*.promote
+__pycache__/
