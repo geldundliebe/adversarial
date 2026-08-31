@@ -80,6 +80,8 @@ cp -r adversarial/skills/adversarial-critique ~/.claude/skills/
 Restart Claude Code. That is the whole install — script, prompt and skill are one folder and travel
 together. To scope it to a single project instead, copy it to that repo's `.claude/skills/`.
 
+Without `git`, use GitHub's **Code → Download ZIP** and copy the same folder out of the archive.
+
 Without Claude Code, skip the copy and run the script from the clone. It needs Python 3 and nothing
 else.
 
@@ -111,6 +113,10 @@ python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
 python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
 
+A successful run also writes `round1.md.findings` — the findings verbatim. `--round2` reads that
+sidecar rather than parsing the transcript, so the model's reasoning is never fed back as though
+it were findings.
+
 Two rounds, then stop. A third means the premise is wrong, not the wording.
 
 A brief that pastes real source with `--source`, states what was already decided, and asks numbered
@@ -121,6 +127,12 @@ An exit code is never a verdict: `2` is your setup — the brief, the key, a bad
 model returning nothing; `4` is the API or a truncated stream. Only `0` writes to `--out` at all.
 A failed run leaves its partial transcript at `<out>.incomplete`, so a broken stream can never be
 mistaken for a finished critique.
+
+That is the failure the code catches. The one it does not is a confident, exit-0 finding that is
+simply wrong — the script cannot tell a real bug from an invented one, and this critic has invented
+an import that did not exist while being right about the real hazard in the same paragraph. Verify
+every factual claim against source before acting on it. The prompt requires each claim to be marked
+verified or inferred; treat an unmarked claim as inferred.
 
 Roughly 3,500 tokens in and 36,000 out for a 200-line file, and **about five minutes**. The
 reasoning phase is most of both. It is not hung.
@@ -172,4 +184,5 @@ Rules of engagement, and the first one is the one that makes you useful:
 | `skills/adversarial-critique/critique.py` | sends the brief, streams the reply to a transcript, and fails loudly rather than letting a truncated stream look like a finished critique. Python 3 standard library only |
 | `skills/adversarial-critique/SKILL.md` | what Claude Code reads to know when to reach for the critic unprompted, and how to read what comes back |
 | `tools/sync-readme.py` | regenerates the prompt block above from `critique-prompt.md`, so the copy in this README cannot drift from the file. `--check` exits 1 if it has |
+| `tests/test_critique.py` | every case is a bug that actually shipped. Standard library only, no network, no test framework: `python3 tests/test_critique.py` |
 | `README.md` | this file |

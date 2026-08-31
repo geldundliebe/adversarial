@@ -3,10 +3,13 @@ name: adversarial-critique
 description: >-
   Send a design, plan, schema, or finding to an adversarial critic from a different model family
   before committing to it. Use whenever the user says "pressure test", "stress test", "red team",
-  "poke holes in", "challenge this", "get a second opinion", "check my reasoning", or "argue
-  against this" — and reach for it unprompted before any hard-to-undo decision, any design nobody
-  has argued with, and any plan about to be built. Also use for a second round against findings
-  from a first. It has no schema and accepts any form of pushback.
+  "poke holes in", "challenge this", "critique this", "sanity check this", "what's wrong with
+  this", "get a second opinion", "check my reasoning", or "argue against this" — and reach for it
+  unprompted before a decision that is expensive to reverse and not already settled by tests: a
+  schema about to be created, a migration about to run, an architecture about to be committed to.
+  Also use for a second round against findings from a first. Do not use it for a typo, a rename, a
+  formatting change, a routine refactor, or anything an existing test already proves — those cost
+  minutes and prove nothing. It has no schema and accepts any form of pushback.
 ---
 
 # Adversarial critique
@@ -66,8 +69,12 @@ The brief decides the quality of the result far more than the model does.
 ### Two rounds, then stop
 
 Round two sends the revision back with the previous findings attached and rules on one question:
-were they closed, or papered over? Only the previous `[findings]` are fed back — the script
-handles that. A third round means the premise is wrong, not the wording.
+were they closed, or papered over? A third round means the premise is wrong, not the wording.
+
+A successful run writes `<out>.findings` beside the transcript, holding the findings verbatim.
+`--round2` reads that file, never the transcript, so the reasoning is never fed back. Pass the
+round-one `--out` path and the sidecar is found automatically; if it is missing, round one did not
+succeed, and the script refuses rather than guessing.
 
 ## Reading the result
 
@@ -82,8 +89,17 @@ handles that. A third round means the premise is wrong, not the wording.
 
 ## When it fails
 
-An exit code is never a verdict. Reading a transport failure as a ruling is the one outcome this
-tool is built to prevent.
+Two failure modes, and only one of them is the code's to catch.
+
+**A transport failure read as a verdict.** This one is defended in code: a run that dies mid-reply
+leaves `<out>.incomplete` and never writes `--out`, so a broken stream cannot be mistaken for a
+finished critique. An exit code is never a ruling.
+
+**A confident, exit-0 finding that is simply wrong.** The script cannot tell a real bug from an
+invented one, so exit 0 means a reply arrived, not that it is true. Nothing currently flags this,
+which makes it the more dangerous of the two. The defence today is the reading discipline below.
+A partial code defence is possible and unimplemented — refusing exit 0 when no claim carries a
+verified/inferred marking would enforce the discipline without verifying any fact.
 
 | exit | meaning |
 |---|---|
@@ -91,6 +107,11 @@ tool is built to prevent.
 | 2 | the brief or the credentials — the critic never ran |
 | 3 | the model spent its budget reasoning and returned nothing. Re-run it; the same input succeeds |
 | 4 | the API failed, timed out, or the stream was truncated |
+
+A failed run never writes `--out`. Its partial transcript is left at `<out>.incomplete` instead.
+
+Set `CRITIQUE_LIVE_LOG=/path/to/log` to watch a run with `tail -f`. It is off by default because
+everything `--source` pastes would be written there.
 
 Do not delegate a critique to a subagent whose only report is its reply. Transcripts have survived
 on disk while the critiques inside them were lost that way. Always `--out` to a file, then read the
@@ -103,3 +124,5 @@ file.
 | `SKILL.md` | this file — when to use the critic and how to read what comes back |
 | `critique.py` | the tool. Python 3 standard library only, no packages to install |
 | `critique-prompt.md` | the system prompt sent on every call. The actual product; edit this to change behaviour |
+
+A run also produces `<out>.findings` — the findings verbatim, which is what `--round2` reads.
