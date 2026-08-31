@@ -67,9 +67,20 @@ def api_key():
         )
         return out.stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
-        die(f"no DEEPSEEK_API_KEY in the environment and none in Keychain service "
-            f"{KEYCHAIN_SERVICE!r}.\n"
-            f"  security add-generic-password -s {KEYCHAIN_SERVICE} -a $USER -w")
+        # The env var is the path that works everywhere, so it is the one the error teaches.
+        # This used to offer only the macOS Keychain command, which is unusable advice on Linux.
+        msg = ["no DEEPSEEK_API_KEY in the environment.",
+               '  Set it:   export DEEPSEEK_API_KEY="sk-..."',
+               "  Persist:  add that line to ~/.zshrc (zsh) or ~/.bashrc (bash), then open a "
+               "new terminal.",
+               "  Get one:  https://platform.deepseek.com -> API keys. DeepSeek is prepaid, so "
+               "add credit too."]
+        if sys.platform == "darwin":
+            msg += [f"  macOS:    it can live in the Keychain instead of a dotfile, under the "
+                    f"service {KEYCHAIN_SERVICE!r}:",
+                    f"            security add-generic-password -s {KEYCHAIN_SERVICE} "
+                    f"-a $USER -w"]
+        die("\n".join(msg))
 
 
 # The prompt requires every claim to be marked verified or inferred, because an unmarked

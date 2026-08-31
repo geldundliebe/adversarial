@@ -72,9 +72,17 @@ security add-generic-password -s deepseek-api-key -a $USER -w
 ### 2. Install
 
 ```bash
-git clone https://github.com/geldundliebe/adversarial.git
+git clone git@github.com:geldundliebe/adversarial.git
 mkdir -p ~/.claude/skills
 cp -r adversarial/skills/adversarial-critique ~/.claude/skills/
+```
+
+This repo is private, so cloning needs an accepted invite and a way to authenticate. SSH, above,
+needs your key on GitHub. Over HTTPS, plain `git clone` fails with `could not read Username`;
+use [`gh`](https://cli.github.com) instead, which handles the login:
+
+```bash
+gh repo clone geldundliebe/adversarial
 ```
 
 Restart Claude Code. That is the whole install — script, prompt and skill are one folder and travel
