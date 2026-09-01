@@ -49,12 +49,9 @@ PROMPT_FILE = Path(__file__).resolve().parent / "critique-prompt.md"
 LIVE_LOG = os.environ.get("CRITIQUE_LIVE_LOG")
 MAX_INPUT_BYTES = 400_000      # ~100k tokens; beyond this the call fails mid-run
 DEFAULT_TIMEOUT = 900          # an unattended hang is a silent failure, so bound it
-# DeepSeek runs thinking mode on by default at effort "high", and nothing here used to say
-# otherwise. Measured on one brief with ~400 lines of source pasted: "high" took 322.7s and spent
-# 35,223 of its 35,993 output tokens on reasoning to return 3,017 characters of findings; "low"
-# took 54.8s and returned 5,117. Both found the same top-severity bug. The deliberation was
-# buying terser prose, not more findings, so the default is the fast one and --deep buys the
-# other. Accepted values are low, high and max; medium and xhigh both map to high.
+# DeepSeek's thinking mode defaults to effort "high", which spent 98% of its output budget
+# reasoning and returned a shorter critique than "low" did. --deep buys it back when a decision
+# earns it. Accepted values are low, high and max; medium and xhigh both map to high.
 EFFORT_DEFAULT = "low"
 EFFORT_DEEP = "high"
 
@@ -95,49 +92,32 @@ def api_key():
         die("\n".join(msg))
 
 
-# The two literals the prompt now mandates, and nothing else. This used to also match bold and
-# bracketed X, (V), and the bare words "verified" and "inferred" anywhere in the reply, which made
-# the gate fail-open: the sentence "I have not verified any claim, and I inferred nothing from the
-# source" satisfied it, and so did a reply that merely quoted the marking scheme. Four real
-# critiques were marking in six different formats, including [X] - a category the prompt never
-# defined - because the prompt asked for marking without naming a form. Widening the regex to
-# chase whatever the model improvised was the wrong end to fix; the prompt now pins [V] and [I],
-# so this can be strict without the false negatives that widening was papering over.
+# The two literals the prompt mandates, and nothing else. Matching bold, (V), [X] or the bare
+# words made the gate fail-open: "I have not verified any claim, and I inferred nothing" passed
+# it. Widening the regex chased whatever the model improvised; pinning the form in the prompt is
+# the end that was actually wrong.
 MARKING_RE = re.compile(r"\[[VI]\]")
-# Only NUMBERED findings are things that can be marked. Treating every heading as a finding was
-# wrong in three separate ways, all found by measuring the gate against six real critiques: it
-# demanded a marking from meta sections that legitimately have no claims of their own
-# ("## Priority order", "## Concessions", "## What I could not rule on"), from bare container
-# headings, and from the ordinary intro sentence a model writes under "## Findings" before its
-# first numbered item. Four of the six were rejected. Findings are numbered in every transcript
-# this has produced and meta sections never are, so numbering is the honest discriminator.
-# Anything that is not a numbered finding falls into the preceding one and is not checked.
+# Only numbered findings can carry a marking. Requiring one from every heading rejected four of
+# six real critiques, because headings also cover meta sections with no claims of their own -
+# "## Concessions", "## Priority order" - and the intro sentence under "## Findings". Anything
+# unnumbered falls into the preceding finding and is not checked.
 SECTION_RE = re.compile(r"^\s{0,3}(?:#{2,4}\s+|\*\*)(?:Finding\s+)?\d+(?:[.):]|\s)", re.M)
 # Markings inside a fenced block are quotation, not assertion. Counting them let a reply satisfy
 # the gate by pasting the marking scheme into an example - the same "quoted it" bypass the strict
 # literals were meant to close, one level down.
 FENCE_RE = re.compile(r"^\s{0,3}```.*?^\s{0,3}```", re.M | re.S)
-# Same reason, inline. A critique OF this project quotes `[V]` and `[I]` constantly while
-# discussing the scheme, so a section whose only marking was a backticked mention counted as
-# covered. Fences were stripped and inline spans were not, which is a distinction the model has
-# no reason to respect.
+# Same reason, inline. A critique OF this project quotes the scheme constantly, so a section
+# whose only marking was a backticked mention counted as covered.
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 
 
 def is_marked(content):
     """Does every numbered finding carry a [V]/[I] of its own, ignoring quoted text?
 
-    Three versions of this were wrong in instructive ways. "At least one marking anywhere" let a
-    single quoted [V] grant the whole reply the protocol's guarantee. A global count was no
-    better, because markings clustered in the first finding still covered the rest. Requiring one
-    per heading then rejected four of six real critiques, because headings include meta sections
-    that have no claims to mark.
-
-    So: split at numbered findings only, and read markings only outside code. A floor, not a
-    proof - no code can count claims. A reply that runs its findings together as unnumbered prose
-    presents as preamble and is not checked at all. It catches the accident it was built for, a
-    critique that marks its first finding and then forgets, and it does not survive an adversary
-    who is trying. The docs say exactly that.
+    A floor, not a proof - no code can count claims. A reply that runs its findings together as
+    unnumbered prose presents as preamble and is not checked at all. It catches the accident it
+    was built for, a critique that marks its first finding and then forgets, and it does not
+    survive an adversary who is trying. The docs say exactly that.
     """
     prose = INLINE_CODE_RE.sub("", FENCE_RE.sub("", content))
     bounds = [m.start() for m in SECTION_RE.finditer(prose)]
@@ -354,11 +334,9 @@ def stream(key, system, user, out_path, timeout, effort):
                 f"truncated. This is a transport failure, not a verdict. Re-run it, and if it "
                 f"was 'length', split the brief.")
     except BaseException:
-        # Order matters, and it used to be wrong. emit() writes to the same fd whose failure may
-        # be the reason we are here, so on an OSError it raised again and neither the close nor
-        # the rename ran - while main() still told the user to go and read <out>.incomplete, a
-        # file that was never created. Salvage first, cosmetics last, and never let the trailing
-        # newline decide whether the partial gets a name.
+        # Salvage first, cosmetics last. emit() writes to the same fd whose failure may be why
+        # we are here, so writing before the close and rename meant neither ran, while main()
+        # still sent the reader to an <out>.incomplete that was never created.
         try:
             out.close()
         except OSError:
@@ -470,10 +448,9 @@ def main():
     # transcript. The temp name must be unique for the same reason the partial's is - a fixed
     # .promote let a second run truncate the first run's finished file before its rename, so
     # --out ended up with neither the old content nor the new one.
-    # Every step below can raise OSError, and none of them used to be caught: a full disk gave a
-    # traceback and Python's exit 1, which appears nowhere in the documented codes, and it could
-    # land after os.replace had already promoted the file. Map it to 4 and say which side of the
-    # rename it fell on, because that is the only thing the reader needs to know.
+    # Every step below can raise OSError. Uncaught, a full disk gave Python's exit 1 - a code the
+    # docs never list - possibly after os.replace had already promoted the file. Map it to 4 and
+    # say which side of the rename it fell on, which is all the reader needs to know.
     try:
         existing = out.read_text() if out.exists() else ""
         fd, tmp_name = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".promote")
