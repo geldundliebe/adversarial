@@ -20,7 +20,7 @@ failure here must never be readable as an adversarial verdict.
 
 Exit codes:  0 = a critique was produced      2 = usage or credential error
              3 = the model returned nothing   4 = the API failed or timed out
-             5 = --require-marking, and some finding carries no [V]/[I] of its own
+             5 = --require-marking, and a numbered finding carries no [V]/[I]
 """
 import argparse
 import json
@@ -104,44 +104,51 @@ def api_key():
 # chase whatever the model improvised was the wrong end to fix; the prompt now pins [V] and [I],
 # so this can be strict without the false negatives that widening was papering over.
 MARKING_RE = re.compile(r"\[[VI]\]")
-# Findings arrive under a heading OR as a bold-numbered run-in, and both have to count. A first
-# version looked only for ## headings; the very next real critique numbered its findings as
-# "**1. ...**" with no heading in the file, so the section count came back 0 and the check
-# collapsed to the >= 1 boolean it had just replaced. Both forms are taken from real transcripts.
-SECTION_RE = re.compile(r"^\s{0,3}(?:#{2,4}\s+\S|\*\*\d+[.)]\s)", re.M)
+# Only NUMBERED findings are things that can be marked. Treating every heading as a finding was
+# wrong in three separate ways, all found by measuring the gate against six real critiques: it
+# demanded a marking from meta sections that legitimately have no claims of their own
+# ("## Priority order", "## Concessions", "## What I could not rule on"), from bare container
+# headings, and from the ordinary intro sentence a model writes under "## Findings" before its
+# first numbered item. Four of the six were rejected. Findings are numbered in every transcript
+# this has produced and meta sections never are, so numbering is the honest discriminator.
+# Anything that is not a numbered finding falls into the preceding one and is not checked.
+SECTION_RE = re.compile(r"^\s{0,3}(?:#{2,4}\s+|\*\*)(?:Finding\s+)?\d+(?:[.):]|\s)", re.M)
 # Markings inside a fenced block are quotation, not assertion. Counting them let a reply satisfy
 # the gate by pasting the marking scheme into an example - the same "quoted it" bypass the strict
 # literals were meant to close, one level down.
 FENCE_RE = re.compile(r"^\s{0,3}```.*?^\s{0,3}```", re.M | re.S)
+# Same reason, inline. A critique OF this project quotes `[V]` and `[I]` constantly while
+# discussing the scheme, so a section whose only marking was a backticked mention counted as
+# covered. Fences were stripped and inline spans were not, which is a distinction the model has
+# no reason to respect.
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 
 
 def is_marked(content):
-    """Does every finding carry at least one [V]/[I] of its own, outside code fences?
+    """Does every numbered finding carry a [V]/[I] of its own, ignoring quoted text?
 
-    A boolean "at least one marking exists anywhere" was the original bug: one quoted [V] granted
-    the whole reply the protocol's guarantee. A global count was the second version and no better,
-    because eight markings clustered in the first finding still covered eight findings. So the
-    content is split at each finding boundary and every section must carry its own.
+    Three versions of this were wrong in instructive ways. "At least one marking anywhere" let a
+    single quoted [V] grant the whole reply the protocol's guarantee. A global count was no
+    better, because markings clustered in the first finding still covered the rest. Requiring one
+    per heading then rejected four of six real critiques, because headings include meta sections
+    that have no claims to mark.
 
-    This is a floor and not a proof. Sections are a proxy - no code can count claims - and a reply
-    that runs its findings together as plain prose presents as one section and needs one marking.
-    It catches the accident it was built for, a critique that marks the first finding and then
-    forgets, and it does not survive an adversary. The docs say exactly that.
+    So: split at numbered findings only, and read markings only outside code. A floor, not a
+    proof - no code can count claims. A reply that runs its findings together as unnumbered prose
+    presents as preamble and is not checked at all. It catches the accident it was built for, a
+    critique that marks its first finding and then forgets, and it does not survive an adversary
+    who is trying. The docs say exactly that.
     """
-    prose = FENCE_RE.sub("", content)
+    prose = INLINE_CODE_RE.sub("", FENCE_RE.sub("", content))
     bounds = [m.start() for m in SECTION_RE.finditer(prose)]
     if not bounds:
         return bool(MARKING_RE.search(prose))
     # Anything before the first boundary is a preamble, not a finding, so it is not required to
     # carry a marking - but a marking there must not be able to cover the findings that follow.
+    # Anything before the first numbered finding is preamble - a container heading, an intro
+    # sentence, a scope note - and asserts nothing that could carry a marking.
     sections = [prose[a:b] for a, b in zip(bounds, bounds[1:] + [len(prose)])]
-    # A heading with nothing under it is a container, not a claim. The first real critique run
-    # against this check opened with "## Findings" immediately followed by "### 1.", and the
-    # empty container failed a reply whose four actual findings carried 68 markings between
-    # them. Requiring a marking on a line that asserts nothing is the false negative that
-    # widening the regex was papering over, arriving by a different route.
-    return all(MARKING_RE.search(s) for s in sections
-               if s.split("\n", 1)[-1].strip())
+    return all(MARKING_RE.search(s) for s in sections)
 
 
 def findings_path(out_path):
@@ -388,7 +395,7 @@ def main():
                          f"times the wall clock and five times the cost, for a decision that "
                          f"earns it")
     ap.add_argument("--require-marking", action="store_true",
-                    help="exit 5 unless every finding carries its own [V]/[I] marking")
+                    help="exit 5 unless every numbered finding carries its own [V]/[I]")
     args = ap.parse_args()
 
     # Every usage error is settled before the call. A bad --out path used to surface after the
@@ -454,7 +461,7 @@ def main():
     # told to treat unmarked claims as inferred, so it must be visible in the artifact itself.
     marked = is_marked(content)
     trailer = "" if marked else (
-        "\n[unmarked] A finding in this reply carries no [V]/[I] marking of its own. Treat "
+        "\n[unmarked] A numbered finding here carries no [V]/[I] of its own. Treat "
         "every factual claim "
         "in it as inferred and check it against source.\n")
 
@@ -483,10 +490,10 @@ def main():
         pass                           # a stray temp is untidy, not a failure worth an exit code
 
     if not marked:
-        print("critique: WARNING - a finding in this reply carries no [V]/[I] of its own. "
+        print("critique: WARNING - a numbered finding carries no [V]/[I] of its own. "
               "Treat every factual claim in it as inferred.", file=sys.stderr)
         if args.require_marking:
-            die(f"a finding carries no [V]/[I] marking of its own, and --require-marking was "
+            die(f"a numbered finding carries no [V]/[I] of its own, and --require-marking was "
                 f"given. The critique is in {out}; no findings sidecar was written, so it cannot "
                 f"be fed to --round2 unexamined.", code=5)
 

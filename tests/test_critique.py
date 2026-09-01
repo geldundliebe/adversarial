@@ -191,7 +191,8 @@ def test_marking_detection():
 
     # A global count was the second broken version: eight markings clustered in the first
     # finding covered eight findings. Coverage is per section, not in aggregate.
-    clustered = "### One\n\n[V] [V] [V] [V]\n\n### Two\n\nunmarked prose\n\n### Three\n\nmore"
+    clustered = ("### 1. One\n\n[V] [V] [V] [V]\n\n### 2. Two\n\nunmarked prose\n"
+                 "\n### 3. Three\n\nmore")
     check("markings clustered in one finding do not cover the others", not c.is_marked(clustered))
 
     # The real critique that broke the first version: findings numbered in bold, no headings at
@@ -206,14 +207,23 @@ def test_marking_detection():
     fenced = "### One\n\nprose\n\n```\nMark each claim [V] or [I].\n```\n"
     check("markings inside a code fence do not count", not c.is_marked(fenced))
 
-    # The first real critique run against the per-section check opened with a bare "## Findings"
-    # immediately followed by "### 1.". The empty container carried no marking and failed a
-    # reply whose four real findings carried 68 between them. A heading asserts nothing, so it
-    # is not something that can be marked.
+    # Only numbered findings are things that can be marked. Requiring a marking from every
+    # heading rejected four of six real critiques: from bare containers, from the intro sentence
+    # a model writes under "## Findings", and from meta sections that have no claims at all.
     container = "## Findings\n\n### 1. First\n\nprose [V]\n\n### 2. Second\n\nprose [I]"
-    check("an empty container heading does not need its own marking", c.is_marked(container))
-    check("...but a heading with real prose under it still does",
-          not c.is_marked("## Findings\n\nreal unmarked prose here\n\n### 1. First\n\n[V]"))
+    check("an empty container heading needs no marking", c.is_marked(container))
+    check("an intro sentence before the first finding needs no marking",
+          c.is_marked("## Findings\n\nI analyzed the source.\n\n### 1. First\n\n[V]"))
+    for meta in ("## Priority order", "## Concessions", "## What I could not rule on"):
+        check(f'"{meta}" is not a finding and needs no marking',
+              c.is_marked(f"### 1. First\n\nprose [V]\n\n{meta}\n\nunmarked summary prose"))
+
+    # A critique OF this project quotes the scheme constantly while discussing it, so an inline
+    # backticked mention must not count as coverage any more than a fenced one does.
+    quoted = "### 1. A finding\n\nThe old regex accepted `[V]`, `[I]` and `[X]` alike."
+    check("an inline backticked marking is not coverage", not c.is_marked(quoted))
+    check("...but a real marking beside a quoted one still counts",
+          c.is_marked(quoted + " [V]"))
 
 
 def test_model_level_truncation_is_not_a_finished_critique():
