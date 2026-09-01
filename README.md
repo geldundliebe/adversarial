@@ -169,7 +169,11 @@ is touched. Installing by hand skips this entirely.
 ## What it costs
 
 A run takes **one to two minutes** — 55s on a short brief, 83s end-to-end with a 400-line file
-pasted. Roughly 5,600 tokens in and 9,200 out, at around a cent.
+pasted, at around a cent.
+
+Input scales with what you paste: the brief plus every `--source` file, and nothing else. A 500-line
+file comes to roughly 6,700 prompt tokens, of which the system prompt is a constant ~500 and mostly
+served from DeepSeek's cache. Output runs 6,000–10,000 tokens and does not scale the same way.
 
 `--deep` reasons harder: **about five and a half minutes** and five times the cost. It is worth
 reaching for on a decision you cannot walk back, and not otherwise. Measured on the same brief
@@ -271,6 +275,7 @@ Rules of engagement, and the first one is the one that makes you useful:
 
 | file | why it exists |
 |---|---|
+| `install.sh` | sets up everything after the clone: Python check, the skill into `~/.claude/skills/`, the key taken and verified, the shell profile written with consent, and a real critique run to prove it works. POSIX sh, safe to re-run |
 | `skills/adversarial/critique-prompt.md` | the system prompt. The whole product. Edit this to change what the critic does |
 | `skills/adversarial/critique.py` | sends the brief, streams the reply to a transcript, and fails loudly rather than letting a truncated stream look like a finished critique. Python 3 standard library only |
 | `skills/adversarial/SKILL.md` | what Claude Code reads to know when to reach for the critic unprompted, and how to read what comes back |
