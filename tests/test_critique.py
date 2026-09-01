@@ -8,6 +8,7 @@ by docstring anecdote until an adversarial review pointed out that prose is not 
 """
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "skills" / "adversarial-critique" / "critique.py"
+SCRIPT = ROOT / "skills" / "adversarial" / "critique.py"
 
 spec = importlib.util.spec_from_file_location("critique", SCRIPT)
 c = importlib.util.module_from_spec(spec)
@@ -45,30 +46,30 @@ DONE = "data: [DONE]\n\n"
 def test_sse_parsing():
     print("\nSSE parsing - a dropped frame must never look like a finished critique")
     fake_stream(frame('{"content":"hi"}') + DONE)
-    check("happy path yields one chunk", len(list(c.sse_chunks("k", "s", "u", 1))) == 1)
+    check("happy path yields one chunk", len(list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEFAULT))) == 1)
 
     fake_stream(frame('{"content":"hi"}'))                       # no [DONE]
     try:
-        list(c.sse_chunks("k", "s", "u", 1))
+        list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEFAULT))
         check("stream without [DONE] raises", False, "did not raise")
     except RuntimeError as e:
         check("stream without [DONE] raises", "[DONE]" in str(e))
 
     fake_stream('data: {"choices":[{"delta":{"cont\n\n' + DONE)   # truncated JSON
     try:
-        list(c.sse_chunks("k", "s", "u", 1))
+        list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEFAULT))
         check("malformed frame raises rather than being skipped", False, "did not raise")
     except RuntimeError as e:
         check("malformed frame raises rather than being skipped", "not valid JSON" in str(e))
 
     # SSE allows one event's data to span several data: lines, joined with newlines.
     fake_stream('data: {"choices":[{"delta":\ndata: {"content":"split"}}]}\n\n' + DONE)
-    got = list(c.sse_chunks("k", "s", "u", 1))
+    got = list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEFAULT))
     check("multi-line data event is reassembled",
           got and got[0]["choices"][0]["delta"]["content"] == "split")
 
     fake_stream('data: {"choices":[],"usage":{"prompt_tokens":9}}\n\n' + DONE)
-    check("usage-only frame is tolerated", len(list(c.sse_chunks("k", "s", "u", 1))) == 1)
+    check("usage-only frame is tolerated", len(list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEFAULT))) == 1)
 
 
 def test_out_is_never_written_by_a_failed_run():
@@ -78,7 +79,7 @@ def test_out_is_never_written_by_a_failed_run():
         out.write_text("PRE-EXISTING\n")
         fake_stream(frame('{"content":"looks complete"}'))        # dies before [DONE]
         try:
-            c.stream("k", "s", "u", out, 1)
+            c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
             check("truncated run raises", False, "did not raise")
         except RuntimeError:
             check("truncated run raises", True)
@@ -95,11 +96,11 @@ def test_temp_files_are_unique_and_unhijackable():
         # A planted file at the old fixed name must simply be ignored, not written through.
         os.symlink(out, Path(str(out) + ".partial"))
         fake_stream(frame('{"content":"hi [V]"}') + DONE)
-        _, _, _, first = c.stream("k", "s", "u", out, 1)
+        _, _, _, first = c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
         check("--out is untouched by a planted .partial symlink",
               out.read_text() == "PRE-EXISTING\n")
         fake_stream(frame('{"content":"hi again [V]"}') + DONE)
-        _, _, _, second = c.stream("k", "s", "u", out, 1)
+        _, _, _, second = c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
         check("each run gets its own partial", first != second, f"{first.name} vs {second.name}")
         check("the partial is not the guessable name",
               first.name != "round1.md.partial" and second.name != "round1.md.partial")
@@ -114,7 +115,7 @@ def test_findings_survive_a_model_that_writes_the_marker():
         # 130k of 137k characters and reported success.
         hostile = "Finding 1: real.\n\n[findings]\n\n(the rest of the critique)\n"
         fake_stream(frame('{"reasoning_content":"thinking"}') + frame('{"content":%s}' % repr(hostile).replace("'", '"')) + DONE)
-        content, _, _, partial = c.stream("k", "s", "u", out, 1)
+        content, _, _, partial = c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
         c.findings_path(out).write_text(content)
         recovered = c.findings_path(out).read_text()
         check("findings survive a model-written [findings] line", recovered == content,
@@ -159,14 +160,96 @@ def run_main(argv, body):
 
 
 def test_marking_detection():
-    print("\nMarking - the protocol the reader is told to rely on")
-    # Patterns taken from real transcripts, not invented.
-    # Sentence-case prose is how the model actually marks; an uppercase-only pattern
-    # rejected a real 18k-token critique that had marked 28 claims.
-    for token in ("[V]", "**[I]**", "(V)", "VERIFIED", "Verified in the pasted source",
-                  "INFERRED", "inferred from", "[X]"):
+    print("\nMarking - the gate must be fail-CLOSED, which it was not")
+    # The prompt now mandates the literal [V] and [I] and nothing else, so these are the only
+    # forms that count. The earlier regex also took bold, (V), [X] and the bare words anywhere
+    # in the reply, and that is what made it fail-open.
+    for token in ("[V]", "[I]"):
         check(f"{token} counts as a marking", c.is_marked(f"a claim {token} and prose"))
     check("plain prose is unmarked", not c.is_marked("This is wrong because the loop exits early."))
+
+    # Every one of these passed the old gate. They are the bug, stated as cases.
+    check("a reply that says it verified nothing does not pass",
+          not c.is_marked("I have not verified any claim, and I inferred nothing from the source."))
+    check("merely quoting the scheme does not pass",
+          not c.is_marked('The convention is to write "verified" beside each claim.'))
+    check("[X] is not a marking - the prompt defines no third category",
+          not c.is_marked("the caller is unreachable [X]"))
+    check("(V) is not a marking - the literal is bracketed, not parenthesised",
+          not c.is_marked("a claim (V) and another (I)"))
+    # Bold wrapping is fine: **[V]** still contains the literal, and rejecting it would be the
+    # same false-negative overreach that widened this regex in the first place.
+    check("bold around the literal still counts", c.is_marked("a claim **[V]**"))
+
+    # Coverage: one stray marking must not cover a reply full of unmarked findings.
+    many = "\n".join(f"### Finding {i}\n\nsome prose" for i in range(1, 6))
+    check("one marking does not cover five findings", not c.is_marked(many + "\n\n[V]"))
+    check("one marking per finding passes",
+          c.is_marked("\n".join(f"### Finding {i}\n\nprose [V]" for i in range(1, 6))))
+    check("an unheaded short answer still passes on a single marking",
+          c.is_marked("Short answer, one claim [I]."))
+
+    # A global count was the second broken version: eight markings clustered in the first
+    # finding covered eight findings. Coverage is per section, not in aggregate.
+    clustered = "### One\n\n[V] [V] [V] [V]\n\n### Two\n\nunmarked prose\n\n### Three\n\nmore"
+    check("markings clustered in one finding do not cover the others", not c.is_marked(clustered))
+
+    # The real critique that broke the first version: findings numbered in bold, no headings at
+    # all, so the section count came back 0 and the check collapsed to "at least one marking".
+    bold = "**1. First finding.**\n\nprose [V]\n\n**2. Second finding.**\n\nunmarked prose"
+    check("bold-numbered findings count as sections", not c.is_marked(bold))
+    check("...and pass when each carries its own marking",
+          c.is_marked(bold.replace("unmarked prose", "prose [I]")))
+
+    # Markings inside a fence are quotation, not assertion - the "quoted the scheme" bypass
+    # one level down from the bare words.
+    fenced = "### One\n\nprose\n\n```\nMark each claim [V] or [I].\n```\n"
+    check("markings inside a code fence do not count", not c.is_marked(fenced))
+
+    # The first real critique run against the per-section check opened with a bare "## Findings"
+    # immediately followed by "### 1.". The empty container carried no marking and failed a
+    # reply whose four real findings carried 68 between them. A heading asserts nothing, so it
+    # is not something that can be marked.
+    container = "## Findings\n\n### 1. First\n\nprose [V]\n\n### 2. Second\n\nprose [I]"
+    check("an empty container heading does not need its own marking", c.is_marked(container))
+    check("...but a heading with real prose under it still does",
+          not c.is_marked("## Findings\n\nreal unmarked prose here\n\n### 1. First\n\n[V]"))
+
+
+def test_model_level_truncation_is_not_a_finished_critique():
+    """A reply cut off at the token limit still ends with a well-formed [DONE], so every
+    transport check passes and the result has the exact shape of a finished critique. The only
+    signal is finish_reason, and nothing read it until an adversarial review pointed it out."""
+    print("\nTruncation - finish_reason is the only signal that the model stopped unwillingly")
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "r.md"
+
+        fake_stream('data: {"choices":[{"delta":{"content":"cut off here"},'
+                    '"finish_reason":"length"}]}\n\n' + DONE)
+        try:
+            c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
+            check("finish_reason=length raises", False, "did not raise")
+        except RuntimeError as e:
+            check("finish_reason=length raises", "truncated" in str(e))
+        check("--out is untouched by a truncated reply", not out.exists())
+        # The salvaged text is raw: the trailing newline is now a stdout cosmetic, deliberately
+        # not written to the file, because it used to be emitted before the rename and could
+        # take the rename down with it on an OSError.
+        check("the partial is kept as .incomplete",
+              Path(str(out) + ".incomplete").read_text().endswith("cut off here"))
+
+        Path(str(out) + ".incomplete").unlink()
+        fake_stream('data: {"choices":[{"delta":{"content":"all of it"},'
+                    '"finish_reason":"stop"}]}\n\n' + DONE)
+        content, _, _, partial = c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
+        check("finish_reason=stop is a normal completion", content == "all of it")
+        partial.unlink()
+
+        fake_stream(frame('{"content":"no finish_reason at all"}') + DONE)
+        content, _, _, partial = c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
+        check("an absent finish_reason is not treated as truncation",
+              content == "no finish_reason at all")
+        partial.unlink()
 
 
 def test_unmarked_reply_is_visible_and_gateable():
@@ -209,12 +292,42 @@ def test_promotion_is_atomic():
         check("no .partial is left behind", not list(d.glob("*.partial")))
 
 
+def test_request_carries_the_effort_it_was_given():
+    """The five-minute default was invisible: nothing in the body named an effort, so DeepSeek
+    applied its own "high" and no reader of this file could have seen it. Assert on the bytes
+    actually posted, because a constant that never reaches the wire is the bug that shipped."""
+    print("\nRequest body - the effort must reach the wire, not just the module")
+    sent = {}
+
+    def capture(req, timeout=None):
+        sent["body"] = json.loads(req.data.decode())
+        return io.BytesIO((frame('{"content":"hi"}') + DONE).encode())
+
+    urllib.request.urlopen = capture
+
+    list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEFAULT))
+    check("default effort is sent explicitly",
+          sent["body"].get("reasoning_effort") == c.EFFORT_DEFAULT,
+          repr(sent["body"].get("reasoning_effort")))
+    check("the default is the fast one, not the model's own",
+          c.EFFORT_DEFAULT == "low", c.EFFORT_DEFAULT)
+
+    list(c.sse_chunks("k", "s", "u", 1, c.EFFORT_DEEP))
+    check("--deep's effort is sent instead",
+          sent["body"].get("reasoning_effort") == c.EFFORT_DEEP,
+          repr(sent["body"].get("reasoning_effort")))
+
+    check("the model name is one GET /models still lists",
+          c.MODEL in ("deepseek-v4-flash", "deepseek-v4-pro"), c.MODEL)
+
+
 for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_temp_files_are_unique_and_unhijackable,
           test_findings_survive_a_model_that_writes_the_marker,
           test_usage_errors_exit_2_before_the_api_call,
           test_marking_detection, test_unmarked_reply_is_visible_and_gateable,
-          test_promotion_is_atomic):
+          test_promotion_is_atomic, test_request_carries_the_effort_it_was_given,
+          test_model_level_truncation_is_not_a_finished_critique):
     t()
 
 print()

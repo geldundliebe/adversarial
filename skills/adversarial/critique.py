@@ -4,23 +4,23 @@
     critique.py BRIEF.md --out TRANSCRIPT.md [--source FILE ...]
     critique.py BRIEF.md --out TRANSCRIPT.md --round2 PREVIOUS.md
 
-Not to be confused with run_preflight.py, which is a GATE: that one rules four fixed checks and
-its validate() raises unless the reply carries exactly those ids, so any argument outside them is
+Not to be confused with a pre-flight GATE, which rules a fixed set of checks and whose
+validate() raises unless the reply carries exactly those ids, so any argument outside them is
 discarded by the schema. This has no schema, and nothing is discarded.
 
 The vendor split is deliberate and load-bearing: the critic must not be the same model family as
 whatever produced the work, so a flaw the generator cannot see is not a flaw the critic passes.
 
-The review prose lives in ~/.claude/critique-prompt.md, not in this file, so rewriting the brief
-is not a code change. That split exists because the prose was rewritten six times in three days
-while the I/O below did not change once.
+The review prose lives in critique-prompt.md beside this file, not in this file, so rewriting
+the brief is not a code change. That split exists because the prose was rewritten six times in
+three days while the I/O below did not change once.
 
 Writes the streamed transcript to --out. Exit codes are deliberately NOT the gate's: a transport
 failure here must never be readable as an adversarial verdict.
 
 Exit codes:  0 = a critique was produced      2 = usage or credential error
              3 = the model returned nothing   4 = the API failed or timed out
-             5 = --require-marking, and the reply marked no claim verified or inferred
+             5 = --require-marking, and some finding carries no [V]/[I] of its own
 """
 import argparse
 import json
@@ -34,7 +34,11 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-MODEL = "deepseek-reasoner"
+# The live name, not the "deepseek-reasoner" alias this used to send. DeepSeek retired that
+# alias on 2026-07-24; it still resolves and reports back "model":"deepseek-v4-flash", but it is
+# gone from GET /models, so it is grace rather than contract. A name that can stop resolving
+# without warning breaks every installed copy at the same moment.
+MODEL = "deepseek-v4-flash"
 BASE_URL = "https://api.deepseek.com"
 KEYCHAIN_SERVICE = "deepseek-api-key"
 # Beside the script, so the skill folder is self-contained wherever it is copied.
@@ -45,6 +49,14 @@ PROMPT_FILE = Path(__file__).resolve().parent / "critique-prompt.md"
 LIVE_LOG = os.environ.get("CRITIQUE_LIVE_LOG")
 MAX_INPUT_BYTES = 400_000      # ~100k tokens; beyond this the call fails mid-run
 DEFAULT_TIMEOUT = 900          # an unattended hang is a silent failure, so bound it
+# DeepSeek runs thinking mode on by default at effort "high", and nothing here used to say
+# otherwise. Measured on one brief with ~400 lines of source pasted: "high" took 322.7s and spent
+# 35,223 of its 35,993 output tokens on reasoning to return 3,017 characters of findings; "low"
+# took 54.8s and returned 5,117. Both found the same top-severity bug. The deliberation was
+# buying terser prose, not more findings, so the default is the fast one and --deep buys the
+# other. Accepted values are low, high and max; medium and xhigh both map to high.
+EFFORT_DEFAULT = "low"
+EFFORT_DEEP = "high"
 
 
 class CredentialError(Exception):
@@ -83,18 +95,53 @@ def api_key():
         die("\n".join(msg))
 
 
-# The prompt requires every claim to be marked verified or inferred, because an unmarked
-# inference presented as fact is the failure that makes a critic worse than nothing. Nothing
-# enforced that until now. This does not check whether a claim is TRUE - no code can - it checks
-# that the reply followed the protocol the reader is told to rely on. Patterns are taken from
-# real transcripts: [V], **[I]**, (V), and the spelled-out words.
-MARKING_RE = re.compile(
-    r"\*\*\[?[VIX]\]?\*\*|\[[VIX]\]|\([VIX]\)|\bverified\b|\binferred\b", re.I)
+# The two literals the prompt now mandates, and nothing else. This used to also match bold and
+# bracketed X, (V), and the bare words "verified" and "inferred" anywhere in the reply, which made
+# the gate fail-open: the sentence "I have not verified any claim, and I inferred nothing from the
+# source" satisfied it, and so did a reply that merely quoted the marking scheme. Four real
+# critiques were marking in six different formats, including [X] - a category the prompt never
+# defined - because the prompt asked for marking without naming a form. Widening the regex to
+# chase whatever the model improvised was the wrong end to fix; the prompt now pins [V] and [I],
+# so this can be strict without the false negatives that widening was papering over.
+MARKING_RE = re.compile(r"\[[VI]\]")
+# Findings arrive under a heading OR as a bold-numbered run-in, and both have to count. A first
+# version looked only for ## headings; the very next real critique numbered its findings as
+# "**1. ...**" with no heading in the file, so the section count came back 0 and the check
+# collapsed to the >= 1 boolean it had just replaced. Both forms are taken from real transcripts.
+SECTION_RE = re.compile(r"^\s{0,3}(?:#{2,4}\s+\S|\*\*\d+[.)]\s)", re.M)
+# Markings inside a fenced block are quotation, not assertion. Counting them let a reply satisfy
+# the gate by pasting the marking scheme into an example - the same "quoted it" bypass the strict
+# literals were meant to close, one level down.
+FENCE_RE = re.compile(r"^\s{0,3}```.*?^\s{0,3}```", re.M | re.S)
 
 
 def is_marked(content):
-    """Did the reply mark its claims at all? A short answer to a short brief often will not."""
-    return bool(MARKING_RE.search(content))
+    """Does every finding carry at least one [V]/[I] of its own, outside code fences?
+
+    A boolean "at least one marking exists anywhere" was the original bug: one quoted [V] granted
+    the whole reply the protocol's guarantee. A global count was the second version and no better,
+    because eight markings clustered in the first finding still covered eight findings. So the
+    content is split at each finding boundary and every section must carry its own.
+
+    This is a floor and not a proof. Sections are a proxy - no code can count claims - and a reply
+    that runs its findings together as plain prose presents as one section and needs one marking.
+    It catches the accident it was built for, a critique that marks the first finding and then
+    forgets, and it does not survive an adversary. The docs say exactly that.
+    """
+    prose = FENCE_RE.sub("", content)
+    bounds = [m.start() for m in SECTION_RE.finditer(prose)]
+    if not bounds:
+        return bool(MARKING_RE.search(prose))
+    # Anything before the first boundary is a preamble, not a finding, so it is not required to
+    # carry a marking - but a marking there must not be able to cover the findings that follow.
+    sections = [prose[a:b] for a, b in zip(bounds, bounds[1:] + [len(prose)])]
+    # A heading with nothing under it is a container, not a claim. The first real critique run
+    # against this check opened with "## Findings" immediately followed by "### 1.", and the
+    # empty container failed a reply whose four actual findings carried 68 markings between
+    # them. Requiring a marking on a line that asserts nothing is the false negative that
+    # widening the regex was papering over, arriving by a different route.
+    return all(MARKING_RE.search(s) for s in sections
+               if s.split("\n", 1)[-1].strip())
 
 
 def findings_path(out_path):
@@ -142,7 +189,7 @@ def build_input(brief_path, sources, round2_path):
     return text
 
 
-def sse_chunks(key, system, user, timeout):
+def sse_chunks(key, system, user, timeout, effort):
     """POST the completion and yield each streamed JSON chunk as a dict.
 
     Stdlib only, deliberately. The whole install instruction for this script is "put your
@@ -158,6 +205,7 @@ def sse_chunks(key, system, user, timeout):
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "temperature": 0,
+        "reasoning_effort": effort,
         "stream": True,
         "stream_options": {"include_usage": True},
     }).encode("utf-8")
@@ -221,7 +269,7 @@ def sse_chunks(key, system, user, timeout):
                 "transport failure, not a verdict. Re-run it.")
 
 
-def stream(key, system, user, out_path, timeout):
+def stream(key, system, user, out_path, timeout, effort):
     """Stream to a .partial beside --out. Return (content, reasoning_chars, usage, partial).
 
     --out is never written here. A truncated stream used to leave a file carrying a header,
@@ -261,15 +309,18 @@ def stream(key, system, user, out_path, timeout):
         to_live(t)
 
     content, reasoning_chars, usage, in_reasoning = [], 0, None, False
+    finish = None
     try:
-        for chunk in sse_chunks(key, system, user, timeout):
+        for chunk in sse_chunks(key, system, user, timeout, effort):
             if chunk.get("usage"):
                 usage = chunk["usage"]
             choices = chunk.get("choices") or []
             if not choices:
                 continue                      # the usage-only final frame carries no choices
+            if choices[0].get("finish_reason"):
+                finish = choices[0]["finish_reason"]
             d = choices[0].get("delta") or {}
-            # deepseek-reasoner streams chain-of-thought on its own field. Show it, but it is
+            # The model streams chain-of-thought on its own field. Show it, but it is
             # never the answer - a run can spend its whole budget here and return nothing.
             r = d.get("reasoning_content")
             if r:
@@ -286,13 +337,33 @@ def stream(key, system, user, out_path, timeout):
             if piece:
                 emit(piece)
                 content.append(piece)
+        # A reply cut off at the token limit still ends with a well-formed [DONE], so the
+        # transport checks above all pass and the result has the exact shape of a finished
+        # critique. The only signal that the model stopped against its will is finish_reason,
+        # and nothing here used to read it. Absent is fine - not every deployment sends one.
+        if finish is not None and finish != "stop":
+            raise RuntimeError(
+                f"the model stopped with finish_reason={finish!r}, not 'stop', so the reply is "
+                f"truncated. This is a transport failure, not a verdict. Re-run it, and if it "
+                f"was 'length', split the brief.")
     except BaseException:
-        emit("\n")
-        out.close()
+        # Order matters, and it used to be wrong. emit() writes to the same fd whose failure may
+        # be the reason we are here, so on an OSError it raised again and neither the close nor
+        # the rename ran - while main() still told the user to go and read <out>.incomplete, a
+        # file that was never created. Salvage first, cosmetics last, and never let the trailing
+        # newline decide whether the partial gets a name.
+        try:
+            out.close()
+        except OSError:
+            pass
         if live:
-            live.close()
+            try:
+                live.close()
+            except OSError:
+                pass
         broken = Path(str(out_path) + ".incomplete")
         partial.replace(broken)
+        print(flush=True)
         raise
     emit("\n")
     out.close()
@@ -312,8 +383,12 @@ def main():
     ap.add_argument("--system", default=str(PROMPT_FILE),
                     help=f"review prose (default {PROMPT_FILE})")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds")
+    ap.add_argument("--deep", action="store_true",
+                    help=f"reason at {EFFORT_DEEP!r} instead of {EFFORT_DEFAULT!r}: roughly six "
+                         f"times the wall clock and five times the cost, for a decision that "
+                         f"earns it")
     ap.add_argument("--require-marking", action="store_true",
-                    help="exit 5 if the reply marks no claim verified or inferred")
+                    help="exit 5 unless every finding carries its own [V]/[I] marking")
     args = ap.parse_args()
 
     # Every usage error is settled before the call. A bad --out path used to surface after the
@@ -339,18 +414,25 @@ def main():
 
     key = api_key()
 
-    print(f"critique: {MODEL}, {len(user.encode()):,} bytes in"
+    effort = EFFORT_DEEP if args.deep else EFFORT_DEFAULT
+    print(f"critique: {MODEL}, effort {effort}, {len(user.encode()):,} bytes in"
           + (f", {len(args.source)} source file(s)" if args.source else "")
           + (", round 2" if args.round2 else ""))
     try:
-        content, reasoning_chars, usage, partial = stream(key, system, user, out, args.timeout)
+        content, reasoning_chars, usage, partial = stream(
+            key, system, user, out, args.timeout, effort)
     except CredentialError as e:
         die(f"the API rejected the key: {e}\n"
             f"  Check DEEPSEEK_API_KEY, or the {KEYCHAIN_SERVICE!r} Keychain entry.")
     except Exception as e:
-        die(f"the API call failed: {type(e).__name__}: {e}\n"
-            f"  The partial transcript is at {str(out) + '.incomplete'} - it is NOT a verdict.",
-            code=4)
+        # Name the partial only if it is really there. The rename can be skipped when the failure
+        # was itself a write error, and pointing the reader at a file that does not exist is a
+        # worse error message than admitting there is nothing to read.
+        broken = Path(str(out) + ".incomplete")
+        where = (f"  The partial transcript is at {broken} - it is NOT a verdict."
+                 if broken.exists() else
+                 "  No partial transcript survived, and --out was not touched.")
+        die(f"the API call failed: {type(e).__name__}: {e}\n{where}", code=4)
 
     if usage:
         print(f"critique: {usage.get('prompt_tokens')} in / "
@@ -372,7 +454,8 @@ def main():
     # told to treat unmarked claims as inferred, so it must be visible in the artifact itself.
     marked = is_marked(content)
     trailer = "" if marked else (
-        "\n[unmarked] This reply marked no claim verified or inferred. Treat every factual claim "
+        "\n[unmarked] A finding in this reply carries no [V]/[I] marking of its own. Treat "
+        "every factual claim "
         "in it as inferred and check it against source.\n")
 
     # Promotion is atomic: write the whole new content to a unique temp beside --out, then
@@ -380,24 +463,42 @@ def main():
     # transcript. The temp name must be unique for the same reason the partial's is - a fixed
     # .promote let a second run truncate the first run's finished file before its rename, so
     # --out ended up with neither the old content nor the new one.
-    existing = out.read_text() if out.exists() else ""
-    fd, tmp_name = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".promote")
-    with os.fdopen(fd, "w") as dst:
-        dst.write(existing + partial.read_text() + trailer)
-    os.chmod(tmp_name, 0o644)          # mkstemp gives 600; --out is a file the user reads
-    os.replace(tmp_name, out)
-    partial.unlink()
+    # Every step below can raise OSError, and none of them used to be caught: a full disk gave a
+    # traceback and Python's exit 1, which appears nowhere in the documented codes, and it could
+    # land after os.replace had already promoted the file. Map it to 4 and say which side of the
+    # rename it fell on, because that is the only thing the reader needs to know.
+    try:
+        existing = out.read_text() if out.exists() else ""
+        fd, tmp_name = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".promote")
+        with os.fdopen(fd, "w") as dst:
+            dst.write(existing + partial.read_text() + trailer)
+        os.chmod(tmp_name, 0o644)      # mkstemp gives 600; --out is a file the user reads
+        os.replace(tmp_name, out)
+    except OSError as e:
+        die(f"the critique was received but could not be written: {e}\n"
+            f"  {out} was NOT updated. The text is at {partial}, so nothing is lost.", code=4)
+    try:
+        partial.unlink()
+    except OSError:
+        pass                           # a stray temp is untidy, not a failure worth an exit code
 
     if not marked:
-        print("critique: WARNING - no claim in this reply is marked verified or inferred. "
+        print("critique: WARNING - a finding in this reply carries no [V]/[I] of its own. "
               "Treat every factual claim in it as inferred.", file=sys.stderr)
         if args.require_marking:
-            die(f"the reply carries no verified/inferred markings, and --require-marking was "
+            die(f"a finding carries no [V]/[I] marking of its own, and --require-marking was "
                 f"given. The critique is in {out}; no findings sidecar was written, so it cannot "
                 f"be fed to --round2 unexamined.", code=5)
 
     # The findings, exactly as received, for --round2 to read back without parsing anything.
-    findings_path(out).write_text(content)
+    # This is past the rename, so --out already holds the critique. Say so - a reader who is told
+    # only "it failed" would re-run a critique they have already paid for and already have.
+    try:
+        findings_path(out).write_text(content)
+    except OSError as e:
+        die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"
+            f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the findings out "
+            f"of {out} by hand.", code=4)
     print(f"critique: findings written to {out}")
 
 
