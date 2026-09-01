@@ -22,7 +22,9 @@ END = "<!-- prompt:end -->"
 
 
 def rendered():
-    return f"{BEGIN}\n\n```\n{PROMPT.read_text().rstrip()}\n```\n\n{END}"
+    # Tagged `text` so GitHub renders it as a plain block rather than guessing a language and
+    # colouring prose as if it were code.
+    return f"{BEGIN}\n\n```text\n{PROMPT.read_text().rstrip()}\n```\n\n{END}"
 
 
 def main():
