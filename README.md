@@ -45,58 +45,73 @@ Not for a typo, a rename, or anything a test already proves.
 
 ## Setup
 
-### 1. Get a key
+You need a DeepSeek account with credit on it — it is prepaid — and an accepted invite to this
+repo. Everything after that, the installer does.
 
-From [platform.deepseek.com](https://platform.deepseek.com) → **API keys**. DeepSeek is **prepaid**,
-so add credit at the same time. Besides the key you need Python 3 and `git`; nothing else, and
-nothing to `pip install`.
-
-```bash
-# macOS (zsh) → ~/.zshrc          Linux / WSL → ~/.bashrc
-echo 'export DEEPSEEK_API_KEY="sk-your-key-here"' >> ~/.zshrc
-```
-
-Open a new terminal, then confirm with `echo $DEEPSEEK_API_KEY`. It must print in the shell Claude
-Code starts from, which is why it belongs in the profile and not in one terminal window.
-
-<details>
-<summary>macOS alternative: the Keychain</summary>
-
-The key lives encrypted instead of in a readable dotfile. The env var is checked first, this
-second. macOS only.
-
-```bash
-security add-generic-password -s deepseek-api-key -a $USER -w
-```
-</details>
-
-### 2. Install
+### 1. Get the files
 
 ```bash
 git clone git@github.com:geldundliebe/adversarial.git
-mkdir -p ~/.claude/skills
-cp -r adversarial/skills/adversarial ~/.claude/skills/
 ```
 
-This repo is private, so cloning needs an accepted invite and a way to authenticate. SSH, above,
-needs your key on GitHub. Over HTTPS, plain `git clone` fails with `could not read Username`;
-use [`gh`](https://cli.github.com) instead, which handles the login:
+The repo is private, so this needs the invite accepted and a way to authenticate. SSH, above, needs
+your key on GitHub. Over HTTPS, plain `git clone` fails with `could not read Username`, so use
+[`gh`](https://cli.github.com) instead, which handles the login:
 
 ```bash
 gh repo clone geldundliebe/adversarial
 ```
 
-Restart Claude Code. That is the whole install — script, prompt and skill are one folder and travel
-together. To scope it to a single project instead, copy it to that repo's `.claude/skills/`.
+No `git` at all? Use **Code → Download ZIP** in the browser and unpack it.
 
-Without `git`, use GitHub's **Code → Download ZIP** and copy the same folder out of the archive.
+### 2. Get a key
 
-Without Claude Code, skip the copy and run the script from the clone. It needs Python 3 and nothing
-else.
+From [platform.deepseek.com](https://platform.deepseek.com) → **API keys**. Add credit at the same
+time; a valid key on an empty account fails with HTTP 402. Copy the key — the installer asks for it.
 
-### 3. Confirm it works
+### 3. Run the installer
 
-Run it against the **installed** copy, so this still works after the clone is deleted:
+```bash
+cd adversarial
+./install.sh
+```
+
+It checks your Python, copies the skill into `~/.claude/skills/`, asks for your key with the
+terminal echo off, and makes one call to DeepSeek that proves in one go that the key is valid, the
+account has credit, and the machine can reach the API.
+
+Then it explains what your shell profile is and why the key has to live there, shows you the exact
+line and the exact file, and asks before writing anything. Say no and it tells you what to add by
+hand. It finishes with a real critique run against the installed copy, so a pass means it works
+after you delete the clone.
+
+Safe to re-run: it replaces a previous install rather than layering on it, and if your profile
+already exports the key it offers to replace that line rather than adding a second one — two
+exports means the last one silently wins, which is the failure you hit when rotating a key.
+
+**Restart Claude Code afterwards.** The skill is only picked up on startup.
+
+<details>
+<summary>Installing by hand instead</summary>
+
+```bash
+mkdir -p ~/.claude/skills
+cp -r adversarial/skills/adversarial ~/.claude/skills/
+echo 'export DEEPSEEK_API_KEY="sk-your-key-here"' >> ~/.zshrc   # ~/.bashrc on bash
+```
+
+Open a new terminal and confirm with `echo $DEEPSEEK_API_KEY`. It has to print in the shell Claude
+Code starts from, which is why it belongs in the profile rather than in one window.
+
+To scope the skill to a single project instead, copy the folder into that repo's `.claude/skills/`.
+
+Without Claude Code, skip the copy entirely and run `critique.py` from the clone.
+
+</details>
+
+### 4. Confirm it works
+
+The installer already did this. To repeat it later, run the **installed** copy:
 
 ```bash
 printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > /tmp/smoke.md
