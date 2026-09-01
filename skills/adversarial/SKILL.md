@@ -49,8 +49,8 @@ python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
 python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
 
-Add `--require-marking` to refuse a reply in which any finding carries no `[V]`/`[I]` of its
-own. Worth using
+Add `--require-marking` to refuse a reply in which any numbered finding carries no `[V]`/`[I]`
+of its own. Worth using
 whenever the findings will be acted on rather than read: it withholds the sidecar, so an unmarked
 critique cannot reach round two without someone looking at it.
 
@@ -119,7 +119,7 @@ invented one, so exit 0 means a reply arrived, not that it is true. This is the 
 the two, and the defence is the reading discipline below.
 
 What the code can do, and now does, is check that the reply followed the protocol that discipline
-depends on. A reply with any finding lacking its own `[V]`/`[I]` prints a warning and carries an
+depends on. A reply with any numbered finding lacking its own `[V]`/`[I]` prints a warning and carries an
 `[unmarked]` notice in its own transcript, so a reader who finds the file later still sees it.
 `--require-marking` turns that into exit 5 and withholds the findings sidecar, so an unmarked
 critique cannot be fed to `--round2` without someone looking at it first. Short answers to short
@@ -131,7 +131,7 @@ briefs are often legitimately unmarked, which is why it warns by default rather 
 | 2 | the brief or the credentials — the critic never ran |
 | 3 | the model spent its budget reasoning and returned nothing. Re-run it; the same input succeeds |
 | 4 | the API failed, timed out, or the stream was truncated |
-| 5 | `--require-marking` was given and some finding carries no `[V]`/`[I]` of its own |
+| 5 | `--require-marking` was given and some numbered finding carries no `[V]`/`[I]` of its own |
 
 A failed run never writes `--out`. Its partial transcript is left at `<out>.incomplete` instead.
 

@@ -170,17 +170,21 @@ exist while being right about the real hazard in the same paragraph. Verify ever
 against source before acting on it. Judgement is worth reading; facts are worth checking.
 
 **The marking gate checks form, not truth.** The prompt requires every claim to carry a literal
-`[V]` or `[I]`. The script splits the reply at each finding — a `##` heading or a bold-numbered
-`**1.` — and requires each one to carry its own marking, ignoring anything inside a code fence so
-that quoting the scheme cannot satisfy it. Short of that it warns and stamps `[unmarked]` into the
-transcript; `--require-marking` makes it exit 5 and withholds the findings sidecar, so an unmarked
-critique cannot reach round two unexamined.
+`[V]` or `[I]`. The script splits the reply at each **numbered** finding — `### 1.`, `**2.`,
+`### Finding 3` — and requires each to carry its own marking, ignoring anything inside a code
+fence or backticks so that quoting the scheme cannot satisfy it. Short of that it warns and stamps
+`[unmarked]` into the transcript; `--require-marking` makes it exit 5 and withholds the findings
+sidecar, so an unmarked critique cannot reach round two unexamined.
 
-It is still a floor, not a proof. Splitting on structure is a proxy for splitting on claims — no
-code can count claims — so a reply that runs its findings together as unbroken prose presents as
-one section and needs one marking. It catches the accident it was built for, a critique that marks
-its first finding and then forgets, and it does not survive an adversary who is trying. It
-verifies the protocol, never the facts.
+Only numbered findings are checked, because everything else in a critique — an intro sentence, a
+`## Concessions` block, a `## Priority order` summary — makes claims that are not findings and has
+nothing to mark. An earlier version demanded a marking from every heading and rejected four of six
+real critiques.
+
+It is a floor, not a proof. Numbering is a proxy for "this is a finding" — no code can count claims
+— so a reply that runs its findings together as unnumbered prose is not checked at all. It catches
+the accident it was built for, a critique that marks its first finding and then forgets, and it
+does not survive an adversary who is trying. It verifies the protocol, never the facts.
 
 ## How it works
 
@@ -193,7 +197,7 @@ it were findings.
 
 An exit code is never a verdict: `2` is your setup — the brief, the key, a bad path; `3` is the
 model returning nothing; `4` is the API, a truncated stream, or a failed write; `5` is
-`--require-marking` refusing a reply in which some finding carries no `[V]`/`[I]` of its own. A
+`--require-marking` refusing a reply in which a numbered finding carries no `[V]`/`[I]`. A
 stream is truncated if it ends without `[DONE]` **or** if the model reports a `finish_reason` other
 than `stop`, which is how a reply cut off at the token limit is caught. Only `0` and `5` write to `--out` at
 all. A failed run leaves its partial transcript at `<out>.incomplete`, so a broken stream can never
