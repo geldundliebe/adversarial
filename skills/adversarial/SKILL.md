@@ -1,22 +1,25 @@
 ---
-name: adversarial-critique
+name: adversarial
 description: >-
   Send a design, plan, schema, or finding to an adversarial critic from a different model family
-  before committing to it. Use whenever the user says "pressure test", "stress test", "red team",
-  "poke holes in", "challenge this", "critique this", "sanity check this", "what's wrong with
-  this", "get a second opinion", "check my reasoning", or "argue against this" — and reach for it
-  unprompted before a decision that is expensive to reverse and not already settled by tests: a
-  schema about to be created, a migration about to run, an architecture about to be committed to.
-  Also use for a second round against findings from a first. Do not use it for a typo, a rename, a
-  formatting change, a routine refactor, or anything an existing test already proves — those cost
-  minutes and prove nothing. It has no schema and accepts any form of pushback.
+  before committing to it. The bare word "adversarial" is itself the trigger — "adversarial",
+  "run adversarial", "adversarial this", "adversarial review", "go adversarial on this" — treat
+  that word alone as a direct request for this skill, needing no other phrasing. Also use when
+  the user says "pressure test", "stress test", "red team", "poke holes in", "challenge this",
+  "critique this", "sanity check this", "what's wrong with this", "get a second opinion", "check
+  my reasoning", or "argue against this" — and reach for it unprompted before a decision that is
+  expensive to reverse and not already settled by tests: a schema about to be created, a
+  migration about to run, an architecture about to be committed to. Also use for a second round
+  against findings from a first. Do not use it for a typo, a rename, a formatting change, a
+  routine refactor, or anything an existing test already proves — those cost minutes and prove
+  nothing. It has no schema and accepts any form of pushback.
 ---
 
 # Adversarial critique
 
 ## What it does
 
-`critique.py`, in this skill's folder, sends a brief to `deepseek-reasoner` and writes the reply
+`critique.py`, in this skill's folder, sends a brief to `deepseek-v4-flash` and writes the reply
 to a transcript file. The reply is not an approval — the prompt instructs the model to find the
 reasons the work is wrong.
 
@@ -40,18 +43,30 @@ The script is not on `PATH`, and the working directory is the user's project rat
 skill folder, so invoke it by full path:
 
 ```bash
-CRITIQUE=~/.claude/skills/adversarial-critique/critique.py
+CRITIQUE=~/.claude/skills/adversarial/critique.py
 
 python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
 python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
 
-Add `--require-marking` to refuse a reply that marks no claim verified or inferred. Worth using
+Add `--require-marking` to refuse a reply in which any finding carries no `[V]`/`[I]` of its
+own. Worth using
 whenever the findings will be acted on rather than read: it withholds the sidecar, so an unmarked
 critique cannot reach round two without someone looking at it.
 
+A run takes one to two minutes — 83s end-to-end with a 400-line file pasted. `--deep` reasons
+harder — about five and a half minutes and five
+times the cost — and is worth reaching for on a decision that cannot be walked back. Measured on
+one brief, `--deep` spent 98% of its output budget thinking and returned a *shorter* critique
+than the default did, and both found the same top-severity bug. Reach for it because the decision
+is expensive, not because you want a better answer; depth here buys terser prose more reliably
+than it buys extra findings.
+
+Tell the user roughly how long the run will take before starting one, and do not treat a minute
+of silence as a hang.
+
 If the skill was installed into a single project instead, the path is
-`.claude/skills/adversarial-critique/critique.py` relative to that project's root.
+`.claude/skills/adversarial/critique.py` relative to that project's root.
 
 The review prose lives in `critique-prompt.md` beside the script. Change the prose there; the
 script only moves bytes.
@@ -104,7 +119,7 @@ invented one, so exit 0 means a reply arrived, not that it is true. This is the 
 the two, and the defence is the reading discipline below.
 
 What the code can do, and now does, is check that the reply followed the protocol that discipline
-depends on. A reply marking no claim verified or inferred prints a warning and carries an
+depends on. A reply with any finding lacking its own `[V]`/`[I]` prints a warning and carries an
 `[unmarked]` notice in its own transcript, so a reader who finds the file later still sees it.
 `--require-marking` turns that into exit 5 and withholds the findings sidecar, so an unmarked
 critique cannot be fed to `--round2` without someone looking at it first. Short answers to short
@@ -116,7 +131,7 @@ briefs are often legitimately unmarked, which is why it warns by default rather 
 | 2 | the brief or the credentials — the critic never ran |
 | 3 | the model spent its budget reasoning and returned nothing. Re-run it; the same input succeeds |
 | 4 | the API failed, timed out, or the stream was truncated |
-| 5 | `--require-marking` was given and the reply marked no claim verified or inferred |
+| 5 | `--require-marking` was given and some finding carries no `[V]`/`[I]` of its own |
 
 A failed run never writes `--out`. Its partial transcript is left at `<out>.incomplete` instead.
 

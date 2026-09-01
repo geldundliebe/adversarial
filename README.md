@@ -5,21 +5,22 @@ than the one that wrote it.
 
 ## What it does
 
-`critique.py` sends a brief to `deepseek-reasoner` and writes the reply to a transcript. The reply
+`critique.py` sends a brief to `deepseek-v4-flash` and writes the reply to a transcript. The reply
 is not an approval — the model is instructed to find the reasons the work is wrong. Round two
 sends the revision back and rules on whether the findings were closed or papered over.
 
 Sample, from a run against this repo's own streaming code:
 
-> **1. Exit 0 does not require the stream to have completed. (V)**
+> **1. Exit 0 does not require the stream to have completed. [V]**
 > If the loop ends without ever seeing `[DONE]`, the generator just ends normally, and `main()`
 > exits 0 whenever `content.strip()` is non-empty. A truncated response reads as a finished
 > critique.
 
-The `(V)` marks that claim as verified against pasted source rather than inferred. The prompt
-requires that marking on every claim. That run found three real bugs; all three were fixed.
+The `[V]` marks that claim as verified against pasted source rather than inferred; `[I]` marks an
+inference. The prompt requires one or the other on every claim. That run found three real bugs;
+all three were fixed.
 
-## Why
+## Why a different model
 
 A model reviewing its own output shares its own blind spots — the same training, the same habits,
 the same things it finds obviously fine. A flaw the generator cannot see is not a flaw it will
@@ -35,14 +36,14 @@ Anthropic describes the underlying pattern in
 The different-family requirement is not Anthropic's — it is this project's addition, and it is the
 reason the tool exists rather than a prompt asking Claude to check its own work.
 
-## When
+## When to reach for it, and when not
 
 Before anything expensive to reverse: a schema about to be created, a plan about to be executed, an
 architecture about to be committed to, a finding about to be acted on.
 
 Not for a typo, a rename, or anything a test already proves.
 
-## How
+## Setup
 
 ### 1. Get a key
 
@@ -74,7 +75,7 @@ security add-generic-password -s deepseek-api-key -a $USER -w
 ```bash
 git clone git@github.com:geldundliebe/adversarial.git
 mkdir -p ~/.claude/skills
-cp -r adversarial/skills/adversarial-critique ~/.claude/skills/
+cp -r adversarial/skills/adversarial ~/.claude/skills/
 ```
 
 This repo is private, so cloning needs an accepted invite and a way to authenticate. SSH, above,
@@ -99,7 +100,7 @@ Run it against the **installed** copy, so this still works after the clone is de
 
 ```bash
 printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > /tmp/smoke.md
-python3 ~/.claude/skills/adversarial-critique/critique.py /tmp/smoke.md --out /tmp/smoke.log
+python3 ~/.claude/skills/adversarial/critique.py /tmp/smoke.md --out /tmp/smoke.log
 ```
 
 Expect `[reasoning]`, then `[findings]`, then a token count.
@@ -110,20 +111,23 @@ Expect `[reasoning]`, then `[findings]`, then a token count.
 | `HTTP 401 ... Your api key: ****0000 is invalid` | wrong or revoked key; the last four digits show which one was used |
 | `the model returned no answer` | a DeepSeek hiccup, not a setup problem. Run it again |
 
-### 4. Run it
+## Using it
 
-In Claude Code, say "pressure test this", "poke holes in this", or "red team it". Directly:
+In Claude Code, **`/adversarial`** runs it directly. So does the word **"adversarial"** on its own
+— "adversarial this", "run adversarial", "go adversarial on this plan" — along with "pressure test
+this", "poke holes in this", and "red team it". The slash command always fires; the phrases are a
+judgement Claude makes from the skill's description, reliable but not a guarantee.
+
+Claude will also reach for it unprompted before a decision that looks expensive to reverse.
+
+Outside Claude Code, or to drive it yourself:
 
 ```bash
-CRITIQUE=~/.claude/skills/adversarial-critique/critique.py
+CRITIQUE=~/.claude/skills/adversarial/critique.py
 
 python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
 python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
-
-A successful run also writes `round1.md.findings` — the findings verbatim. `--round2` reads that
-sidecar rather than parsing the transcript, so the model's reasoning is never fed back as though
-it were findings.
 
 Two rounds, then stop. A third means the premise is wrong, not the wording.
 
@@ -131,24 +135,69 @@ A brief that pastes real source with `--source`, states what was already decided
 specific questions produces findings. One that describes code in prose produces generalities.
 `SKILL.md` covers this in full.
 
+## What it touches
+
+**Your code goes to DeepSeek.** Everything passed with `--source` is pasted into the request and
+leaves your machine for a third-party API. That is the one thing to weigh before pointing it at
+work code.
+
+Otherwise it stays out of the way: one folder in `~/.claude/skills/` and nothing else — no
+`settings.json`, no hooks, no MCP server, no edit to your `CLAUDE.md`. It never runs unless asked,
+and writes only where `--out` points, plus two sidecars beside it.
+
+## What it costs
+
+A run takes **one to two minutes** — 55s on a short brief, 83s end-to-end with a 400-line file
+pasted. Roughly 5,600 tokens in and 9,200 out, at around a cent.
+
+`--deep` reasons harder: **about five and a half minutes** and five times the cost. It is worth
+reaching for on a decision you cannot walk back, and not otherwise. Measured on the same brief
+and the same pasted source:
+
+| | wall clock | reasoning tokens | findings returned |
+|---|---|---|---|
+| default | 55s | 5,595 | 5,117 chars |
+| `--deep` | 323s | 35,223 | 3,017 chars |
+
+`--deep` spent 98% of its output budget thinking and returned the *shorter* critique. Both runs
+found the same top-severity bug. Depth buys terser prose more reliably than it buys extra
+findings, which is why it is a flag and not the default.
+
+## What it can't do
+
+**It cannot tell a real bug from an invented one.** This critic has invented an import that did not
+exist while being right about the real hazard in the same paragraph. Verify every factual claim
+against source before acting on it. Judgement is worth reading; facts are worth checking.
+
+**The marking gate checks form, not truth.** The prompt requires every claim to carry a literal
+`[V]` or `[I]`. The script splits the reply at each finding — a `##` heading or a bold-numbered
+`**1.` — and requires each one to carry its own marking, ignoring anything inside a code fence so
+that quoting the scheme cannot satisfy it. Short of that it warns and stamps `[unmarked]` into the
+transcript; `--require-marking` makes it exit 5 and withholds the findings sidecar, so an unmarked
+critique cannot reach round two unexamined.
+
+It is still a floor, not a proof. Splitting on structure is a proxy for splitting on claims — no
+code can count claims — so a reply that runs its findings together as unbroken prose presents as
+one section and needs one marking. It catches the accident it was built for, a critique that marks
+its first finding and then forgets, and it does not survive an adversary who is trying. It
+verifies the protocol, never the facts.
+
+## How it works
+
+One POST to DeepSeek's chat completions endpoint, streamed back as server-sent events and written
+to a transcript as it arrives. Python 3 standard library only; nothing to `pip install`.
+
+A successful run also writes `round1.md.findings` — the findings verbatim. `--round2` reads that
+sidecar rather than parsing the transcript, so the model's reasoning is never fed back as though
+it were findings.
+
 An exit code is never a verdict: `2` is your setup — the brief, the key, a bad path; `3` is the
-model returning nothing; `4` is the API or a truncated stream; `5` is `--require-marking` refusing
-a reply that marked no claim verified or inferred. Only `0` and `5` write to `--out` at all.
-A failed run leaves its partial transcript at `<out>.incomplete`, so a broken stream can never be
-mistaken for a finished critique.
-
-That is the failure the code catches. The one it does not is a confident, exit-0 finding that is
-simply wrong — the script cannot tell a real bug from an invented one, and this critic has invented
-an import that did not exist while being right about the real hazard in the same paragraph. Verify
-every factual claim against source before acting on it. The prompt requires each claim to be marked
-verified or inferred; treat an unmarked claim as inferred.
-
-The code checks that much. A reply that marks nothing warns and stamps `[unmarked]` into its own
-transcript; `--require-marking` makes that exit 5 and withholds the findings sidecar, so it cannot
-be fed to a second round unexamined. That verifies the protocol, never the facts.
-
-Roughly 3,500 tokens in and 36,000 out for a 200-line file, and **about five minutes**. The
-reasoning phase is most of both. It is not hung.
+model returning nothing; `4` is the API, a truncated stream, or a failed write; `5` is
+`--require-marking` refusing a reply in which some finding carries no `[V]`/`[I]` of its own. A
+stream is truncated if it ends without `[DONE]` **or** if the model reports a `finish_reason` other
+than `stop`, which is how a reply cut off at the token limit is caught. Only `0` and `5` write to `--out` at
+all. A failed run leaves its partial transcript at `<out>.incomplete`, so a broken stream can never
+be mistaken for a finished critique.
 
 ## The prompt
 
@@ -175,12 +224,16 @@ Attack in this order:
 
 Rules of engagement, and the first one is the one that makes you useful:
 
-- Distinguish what you VERIFIED in the pasted source from what you are INFERRING. Say which,
-  explicitly, per claim. An unmarked inference presented as fact is the failure mode that makes
-  you worse than nothing, because it costs a reader more to check you than to think for
-  themselves.
+- Distinguish what you VERIFIED in the pasted source from what you are INFERRING, per claim.
+  An unmarked inference presented as fact is the failure mode that makes you worse than nothing,
+  because it costs a reader more to check you than to think for themselves.
+- Mark every claim with the literal [V] or [I], and use no other form. Not "Verified:", not bold,
+  not prose saying you verified it — the two literals, because a reader and a script both have to
+  find them, and prose that merely contains the word "verified" is indistinguishable from a claim
+  that was actually checked. There is no third category: [X] is not a marking. A claim you cannot
+  check is an [I], or it is a claim you should not be making.
 - If a claim depends on code that was NOT pasted, say so and do not rule on it. "I cannot rule
-  on this without seeing X" is a good answer.
+  on this without seeing the caller" is a good answer.
 - Concede points that survive. A review that finds fault with everything is noise, and it
   teaches the reader to discount you.
 - No summary of the document back to the reader. They wrote it. Findings only, most serious
@@ -193,9 +246,9 @@ Rules of engagement, and the first one is the one that makes you useful:
 
 | file | why it exists |
 |---|---|
-| `skills/adversarial-critique/critique-prompt.md` | the system prompt. The whole product. Edit this to change what the critic does |
-| `skills/adversarial-critique/critique.py` | sends the brief, streams the reply to a transcript, and fails loudly rather than letting a truncated stream look like a finished critique. Python 3 standard library only |
-| `skills/adversarial-critique/SKILL.md` | what Claude Code reads to know when to reach for the critic unprompted, and how to read what comes back |
+| `skills/adversarial/critique-prompt.md` | the system prompt. The whole product. Edit this to change what the critic does |
+| `skills/adversarial/critique.py` | sends the brief, streams the reply to a transcript, and fails loudly rather than letting a truncated stream look like a finished critique. Python 3 standard library only |
+| `skills/adversarial/SKILL.md` | what Claude Code reads to know when to reach for the critic unprompted, and how to read what comes back |
 | `tools/sync-readme.py` | regenerates the prompt block above from `critique-prompt.md`, so the copy in this README cannot drift from the file. `--check` exits 1 if it has |
-| `tests/test_critique.py` | every case is a bug that actually shipped. Standard library only, no network, no test framework: `python3 tests/test_critique.py` |
+| `tests/test_critique.py` | every case is a bug that actually shipped. Standard library only, no test framework: `python3 tests/test_critique.py` |
 | `README.md` | this file |
