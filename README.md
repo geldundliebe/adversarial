@@ -156,9 +156,15 @@ specific questions produces findings. One that describes code in prose produces 
 leaves your machine for a third-party API. That is the one thing to weigh before pointing it at
 work code.
 
-Otherwise it stays out of the way: one folder in `~/.claude/skills/` and nothing else — no
-`settings.json`, no hooks, no MCP server, no edit to your `CLAUDE.md`. It never runs unless asked,
-and writes only where `--out` points, plus two sidecars beside it.
+Otherwise it stays out of the way: one folder in `~/.claude/skills/` — no `settings.json`, no
+hooks, no MCP server, no edit to your `CLAUDE.md`. It never runs unless asked, and writes only
+where `--out` points, plus two sidecars beside it.
+
+The one exception is the installer, and only if you let it: `install.sh` appends a single
+`export DEEPSEEK_API_KEY=...` line to your `~/.zshrc` or `~/.bashrc`. It shows you the exact line
+and the exact file and asks first, backs the file up before replacing an existing key, and takes
+no for an answer — say no and it prints the line for you to add by hand. Nothing else in that file
+is touched. Installing by hand skips this entirely.
 
 ## What it costs
 
