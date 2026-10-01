@@ -95,6 +95,12 @@ A successful run writes `<out>.findings` beside the transcript, holding the find
 round-one `--out` path and the sidecar is found automatically; if it is missing, round one did not
 succeed, and the script refuses rather than guessing.
 
+A round one that came back unmarked (warning printed, or exit 5 under `--require-marking`) has no
+sidecar — and if a round two is coming, that absence surfaces at the worst moment: after the
+revision is written, when the context that could judge the findings is gone (it did, twice,
+2026-10-01). Settle it immediately, while the transcript is fresh: re-run round one, or extract
+the findings section into `<out>.findings` by hand and treat every claim in it as inferred.
+
 ## Reading the result
 
 - **Judgement is good; facts are not.** Verify every factual claim against source before acting on
