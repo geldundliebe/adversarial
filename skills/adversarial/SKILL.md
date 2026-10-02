@@ -1,18 +1,20 @@
 ---
 name: adversarial
 description: >-
-  Send a design, plan, schema, or finding to an adversarial critic from a different model family
-  before committing to it. The bare word "adversarial" is itself the trigger — "adversarial",
-  "run adversarial", "adversarial this", "adversarial review", "go adversarial on this" — treat
-  that word alone as a direct request for this skill, needing no other phrasing. Also use when
-  the user says "pressure test", "stress test", "red team", "poke holes in", "challenge this",
-  "critique this", "sanity check this", "what's wrong with this", "get a second opinion", "check
-  my reasoning", or "argue against this" — and reach for it unprompted before a decision that is
-  expensive to reverse and not already settled by tests: a schema about to be created, a
-  migration about to run, an architecture about to be committed to. Also use for a second round
-  against findings from a first. Do not use it for a typo, a rename, a formatting change, a
-  routine refactor, or anything an existing test already proves — those cost minutes and prove
-  nothing. It has no schema and accepts any form of pushback.
+  Send an analysis, design, concept, implementation plan, schema or finding to an adversarial
+  critic from a different model family before committing to it. The bare word "adversarial" is
+  itself the trigger — "adversarial", "run adversarial", "adversarial this", "adversarial
+  review", "go adversarial on this" — treat that word alone as a direct request for this skill,
+  needing no other phrasing. Also use when the user says "pressure test", "stress test", "red
+  team", "poke holes in", "challenge this", "critique this", "sanity check this", "what's wrong
+  with this", "get a second opinion", "check my reasoning", or "argue against this". Reach for it
+  unprompted, by default, whenever an analysis, a design or concept, or an implementation plan is
+  about to be handed over or acted on — not only before a decision that is expensive to reverse,
+  though those too: a schema about to be created, a migration about to run, an architecture about
+  to be committed to. Also use for a second round against findings from a first. Do not use it
+  for a typo, a rename, a formatting change, a routine refactor, or anything an existing test
+  already proves — those cost minutes and prove nothing. It has no schema and accepts any form of
+  pushback.
 ---
 
 # Adversarial critique
@@ -21,21 +23,9 @@ description: >-
 
 `critique.py`, in this skill's folder, sends a brief to `deepseek-v4-flash` and writes the reply
 to a transcript file. The reply is not an approval — the prompt instructs the model to find the
-reasons the work is wrong.
-
-## Why a different model family
-
-A model reviewing its own output shares its own blind spots. A flaw the generator cannot see is
-not a flaw it will catch. Claude writes the work, DeepSeek attacks it, and the disagreement is
-what makes the exercise worth running.
-
-## When to use it
-
-Before anything expensive to reverse: a schema about to be created, a plan about to be executed,
-an architecture about to be committed to, a finding about to be acted on. Cheap to run, and the
-cost of skipping it is paid later.
-
-Do not use it to check a typo, a rename, or anything a test already proves.
+reasons the work is wrong. That model name still resolves but is off DeepSeek's `GET /models`
+(checked 2026-10-01), so a sudden exit 2 across every brief means the name died, not the key —
+`MODEL` at the top of the script is the one line to change.
 
 ## How to run it
 
