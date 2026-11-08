@@ -74,7 +74,9 @@ means it works even after you delete the clone.
 
 **Safe to re-run.** It replaces a previous install rather than layering on it, and if your profile
 already exports the key it offers to replace that line rather than adding a second one — two
-exports means the last one silently wins, which is the failure you hit when rotating a key.
+exports means the last one silently wins, which is the failure you hit when rotating a key. If
+you edited the installed copy, it stops and lists the files that would be lost; `./install.sh
+--force` overwrites them anyway.
 
 > **Restart Claude Code afterwards.** The skill is only picked up on startup.
 
