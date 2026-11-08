@@ -14,10 +14,14 @@ description: >-
   to be committed to. Also use for a second round against findings from a first. Do not use it
   for a typo, a rename, a formatting change, a routine refactor, or anything an existing test
   already proves — those cost minutes and prove nothing. It has no schema and accepts any form of
-  pushback.
+  pushback. For a research file, stream or corpus (claims, cited sources, evidence tiers,
+  recommendations) run it with `--mode research` — "adversarial the research", "attack the
+  sources", "find the blindspots".
 ---
 
 # Adversarial critique
+
+Run the rounds you planned before the work goes live. A review by a model from the author's own family is no substitute for this critic, which comes from a different one.
 
 ## What it does
 
@@ -38,6 +42,9 @@ CRITIQUE=~/.claude/skills/adversarial/critique.py
 python3 "$CRITIQUE" BRIEF.md --out round1.md --source thing_being_reviewed.py
 python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 ```
+
+`--out` must be a new path (the script refuses a taken one). A `[source-changed]` stamp means the
+critique reviewed the launch copy of that file — re-run before acting.
 
 Add `--require-marking` to refuse a reply in which any numbered finding carries no `[V]`/`[I]`
 of its own. Worth using
@@ -80,7 +87,7 @@ The brief decides the quality of the result far more than the model does.
 Round two sends the revision back with the previous findings attached and rules on one question:
 were they closed, or papered over? A third round means the premise is wrong, not the wording.
 
-A successful run writes `<out>.findings` beside the transcript, holding the findings verbatim.
+A successful run writes `<out>.findings` beside the transcript, holding the findings verbatim, then ending with `brief-sha256:` / `source-sha256:` lines that a gate hook can use to bind a critique to the plan it reviewed.
 `--round2` reads that file, never the transcript, so the reasoning is never fed back. Pass the
 round-one `--out` path and the sidecar is found automatically; if it is missing, round one did not
 succeed, and the script refuses rather than guessing.
@@ -88,8 +95,27 @@ succeed, and the script refuses rather than guessing.
 A round one that came back unmarked (warning printed, or exit 5 under `--require-marking`) has no
 sidecar — and if a round two is coming, that absence surfaces at the worst moment: after the
 revision is written, when the context that could judge the findings is gone (it did, twice,
-2026-10-01). Settle it immediately, while the transcript is fresh: re-run round one, or extract
+2026-10-01). Settle it immediately, while the transcript is fresh: re-run round one to a new `--out` path, or extract
 the findings section into `<out>.findings` by hand and treat every claim in it as inferred.
+
+## Research mode
+
+`--mode research` swaps in `critique-prompt-research.md`: it attacks a research deliverable
+instead of a design. Use it when the thing under review is claims-with-sources — a stream, topic
+or README of findings — and the question is "what does this not look at, what contradicts what,
+and what is claimed beyond its evidence".
+
+- **Paste the research file with `--source`, and the cited sources it hangs on if they fit.** The
+  critic checks claim against cited text; a source it cannot see is a "cannot rule", never a pass.
+- **Put owner rulings in the brief under `## SETTLED RULINGS`**, verbatim, with the recency and
+  source-rank rules. The prompt treats them as inputs; without them the critic re-argues them.
+- **Ask for blindspots and contradictions by number**, then claim-vs-source for the three
+  riskiest claims. Do not ask it to find "everything".
+- **Use `--require-marking` always.** Research replies drifted unmarked twice; here every `[V]`
+  must also quote the pasted text (at most 25 words), so an invented fact shows as a `[V]` with
+  no quotation — grep the quote in the source before acting on it.
+- Round two works unchanged: `--mode research --round2 round1.md`.
+- Exit codes, the findings sidecar and `--deep` behave as in default mode; only the prose changes.
 
 ## Reading the result
 
@@ -124,12 +150,14 @@ briefs are often legitimately unmarked, which is why it warns by default rather 
 | exit | meaning |
 |---|---|
 | 0 | a critique was produced |
-| 2 | the brief or the credentials — the critic never ran |
+| 2 | the brief, the credentials, or an `--out` already taken — the critic never ran |
 | 3 | the model spent its budget reasoning and returned nothing. Re-run it; the same input succeeds |
 | 4 | the API failed, timed out, or the stream was truncated |
 | 5 | `--require-marking` was given and some numbered finding carries no `[V]`/`[I]` of its own |
 
-A failed run never writes `--out`. Its partial transcript is left at `<out>.incomplete` instead.
+A run that fails on the API (exit 3, or 4 before promotion) never writes `--out`; its partial
+transcript is left at `<out>.incomplete`. Exit 5, and an exit 4 from the sidecar write, leave
+`--out` written with no sidecar.
 
 Set `CRITIQUE_LIVE_LOG=/path/to/log` to watch a run with `tail -f`. It is off by default because
 everything `--source` pastes would be written there.
@@ -138,6 +166,16 @@ Do not delegate a critique to a subagent whose only report is its reply. Transcr
 on disk while the critiques inside them were lost that way. Always `--out` to a file, then read the
 file.
 
+## Worker mode
+
+`--worker --system <prompt.md>` runs DeepSeek as a cheap reader, not a critic: your prompt is sent as-is, the `[V]`/`[I]` marking check is skipped and no findings sidecar is written (the reply is data). Use it for bulk reading and condensing where DeepSeek is cheaper. For menial coding, try a small model from your main provider first; in one benchmark it was as good and cheaper.
+
+    python3 critique.py brief.md --out reply.md --worker --system prompt.md --source big-file.txt
+
+Everything `--source` pastes is sent to DeepSeek. Decide what you are willing to send before pasting project code or transcripts.
+
+Helpers: `condense.py TRANSCRIPT OUT [lean]` flattens a session transcript to plain text for a reader with no tools; `qcheck.py REPORT [RECORD...]` checks every quote in a worker's report against the frozen files or record (a report whose quotes fail is not evidence). Prompts `ds-reader-prompt.md` and `ds-cold-prompt.md` are the transcript-reader prompts. Each script has `--selftest` (no API call).
+
 ## Files in this skill
 
 | file | why it exists |
@@ -145,5 +183,8 @@ file.
 | `SKILL.md` | this file — when to use the critic and how to read what comes back |
 | `critique.py` | the tool. Python 3 standard library only, no packages to install |
 | `critique-prompt.md` | the system prompt sent on every call. The actual product; edit this to change behaviour |
+| `condense.py`, `qcheck.py` | worker-mode helpers; `--selftest` on each |
+| `ds-reader-prompt.md`, `ds-cold-prompt.md` | worker prompts for reading run transcripts |
+| `critique-prompt-research.md` | the system prompt for `--mode research`; same marking rules, research-specific attack list |
 
-A run also produces `<out>.findings` — the findings verbatim, which is what `--round2` reads.
+A run also produces `<out>.findings` — the findings verbatim plus the `brief-sha256:`/`source-sha256:` binding lines; `--round2` reads it.
