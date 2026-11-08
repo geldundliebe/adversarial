@@ -1,6 +1,6 @@
-"""condense.py TRANSCRIPT OUT [lean] — lean caps skill reads at 300 chars (for a reader that can open FROZEN itself); the agent's text, its tool calls, and the tool results it saw (skill reads in full, others capped) as plain text for a model with no tools."""
-import json, sys, tempfile
-FROZEN = ("/scratchpad/gaprev/skills/", "/scratchpad/gaprev/skills2/")
+"""condense.py TRANSCRIPT OUT [lean] — lean caps skill reads at 300 chars (for a reader that can open FROZEN itself; FROZEN is CONDENSE_FROZEN, path prefixes joined by os.pathsep, empty by default); the agent's text, its tool calls, and the tool results it saw (skill reads in full, others capped) as plain text for a model with no tools."""
+import json, os, sys, tempfile
+FROZEN = tuple(p for p in os.environ.get("CONDENSE_FROZEN", "").split(os.pathsep) if p)
 
 
 def condense(tr, out, lean=False):

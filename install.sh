@@ -199,14 +199,14 @@ fi
 step "6. Smoke test"
 say "Running the installed copy, so a pass means it works after this clone is deleted."
 BRIEF=$(mktemp)
-trap 'rm -f "$BRIEF" "$BRIEF.out" "$BRIEF.out.findings"' EXIT
+trap 'rm -f "$BRIEF" "$BRIEF.out" "$BRIEF.out.findings" "$BRIEF.out.incomplete" "$BRIEF.err"' EXIT
 printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > "$BRIEF"
-if DEEPSEEK_API_KEY=$KEY "$PY" "$DEST/critique.py" "$BRIEF" --out "$BRIEF.out" >/dev/null 2>&1
+if DEEPSEEK_API_KEY=$KEY "$PY" "$DEST/critique.py" "$BRIEF" --out "$BRIEF.out" >/dev/null 2>"$BRIEF.err"
 then
     say "  passed"
 else
-    die "the smoke test failed. The skill is installed at $DEST; run it by hand to see why:
-  $PY $DEST/critique.py $BRIEF --out /tmp/smoke.log"
+    die "the smoke test failed. The skill is installed at $DEST. What critique.py said:
+$(tail -n 5 "$BRIEF.err")"
 fi
 
 # ---------------------------------------------------------------- Done
