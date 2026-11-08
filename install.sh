@@ -11,7 +11,15 @@
 # copying one folder into ~/.claude/skills/.
 set -eu
 
-SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/skills/adversarial
+FORCE=0
+case ${1:-} in
+    "") ;;
+    --force) FORCE=1 ;;
+    *) printf 'usage: %s [--force]\n' "$0" >&2; exit 2 ;;
+esac
+
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SRC=$REPO/skills/adversarial
 DEST=$HOME/.claude/skills/adversarial
 VAR=DEEPSEEK_API_KEY
 
@@ -52,7 +60,23 @@ for f in SKILL.md critique.py critique-prompt.md critique-prompt-research.md \
     [ -f "$SRC/$f" ] || die "$SRC is missing $f, so the clone is incomplete."
 done
 # Replace rather than merge. A previous install can hold files this version renamed or dropped,
-# and a half-old folder is harder to diagnose than a missing one.
+# and a half-old folder is harder to diagnose than a missing one. But first refuse if the install
+# holds a file this repo has never seen - an edit made in place would die with the rm below.
+if [ -d "$DEST" ] && [ "$FORCE" = 0 ]; then
+    if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 &&
+       [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = false ]; then
+        alien=$(cd "$DEST" && find . -type f ! -path '*/__pycache__/*' | sort | while read -r f; do
+            git -C "$REPO" cat-file -e "$(git -C "$REPO" hash-object "$DEST/$f")" 2>/dev/null || say "  $f"
+        done)
+        how="not from this repo's history"
+    else
+        alien=$(diff -rq -x __pycache__ "$SRC" "$DEST" 2>&1 || true)
+        how="different from this clone (no full git history here to check against)"
+    fi
+    [ -z "$alien" ] || die "the install at $DEST holds files $how:
+$alien
+Replacing it would lose them. Rerun with --force to overwrite."
+fi
 [ -d "$DEST" ] && say "  replacing the existing install at $DEST"
 mkdir -p "$HOME/.claude/skills"
 rm -rf "$DEST"
