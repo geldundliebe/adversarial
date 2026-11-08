@@ -23,6 +23,8 @@ Exit codes:  0 = a critique was produced      2 = usage or credential error
              5 = --require-marking, and a numbered finding carries no [V]/[I]
 """
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -43,6 +45,9 @@ BASE_URL = "https://api.deepseek.com"
 KEYCHAIN_SERVICE = "deepseek-api-key"
 # Beside the script, so the skill folder is self-contained wherever it is copied.
 PROMPT_FILE = Path(__file__).resolve().parent / "critique-prompt.md"
+# --mode research swaps the review prose only; the I/O, marking gate and sidecar are shared.
+PROMPT_FILES = {"default": PROMPT_FILE,
+                "research": PROMPT_FILE.with_name("critique-prompt-research.md")}
 # Opt-in, because it is a shared path: everything --source pastes ends up in it, world-readable
 # under a typical umask, appended forever. Off by default; set CRITIQUE_LIVE_LOG to a path to
 # watch a run with tail -f. Writes to it are best-effort - a full disk must not fail a critique.
@@ -147,7 +152,10 @@ def findings_path(out_path):
 
 
 def build_input(brief_path, sources, round2_path):
+    """Return (text, {source: sha256}). The hash is of the very bytes pasted - a second read
+    would let an edit between the two go unseen."""
     parts = []
+    hashes = {}
     if round2_path:
         sidecar = findings_path(round2_path)
         prev = sidecar.read_text().strip()
@@ -159,24 +167,28 @@ def build_input(brief_path, sources, round2_path):
             "these, or paper over them? Then find what is still wrong. Do not re-litigate\n"
             "points that were accepted and fixed.\n\n"
             "## YOUR EARLIER FINDINGS\n\n" + prev + "\n\n---\n")
-    parts.append(Path(brief_path).read_text())
+    braw = Path(brief_path).read_bytes()
+    hashes[brief_path] = hashlib.sha256(braw).hexdigest()
+    parts.append(braw.decode())
     for s in sources:
         p = Path(s)
         if not p.is_file():
             die(f"--source {s}: no such file")
         lang = {"py": "python", "sh": "bash", "json": "json", "md": "markdown"}.get(
             p.suffix.lstrip("."), "")
+        raw = p.read_bytes()
+        hashes[s] = hashlib.sha256(raw).hexdigest()
         parts.append(f"\n---\n\n### SOURCE, pasted verbatim: `{p}`\n\n```{lang}\n"
-                     f"{p.read_text()}\n```\n")
+                     f"{raw.decode()}\n```\n")
     text = "\n".join(parts)
     size = len(text.encode("utf-8"))
     if size > MAX_INPUT_BYTES:
         die(f"input is {size:,} bytes, over the {MAX_INPUT_BYTES:,} cap. Split the brief - "
             f"focused briefs have produced better findings than one large one anyway.")
-    return text
+    return text, hashes
 
 
-def sse_chunks(key, system, user, timeout, effort):
+def sse_chunks(key, system, user, timeout, effort, **extra):
     """POST the completion and yield each streamed JSON chunk as a dict.
 
     Stdlib only, deliberately. The whole install instruction for this script is "put your
@@ -195,6 +207,7 @@ def sse_chunks(key, system, user, timeout, effort):
         "reasoning_effort": effort,
         "stream": True,
         "stream_options": {"include_usage": True},
+        **extra,                              # e.g. response_format, from a caller
     }).encode("utf-8")
     req = urllib.request.Request(
         f"{BASE_URL}/chat/completions", data=body,
@@ -256,6 +269,38 @@ def sse_chunks(key, system, user, timeout, effort):
                 "transport failure, not a verdict. Re-run it.")
 
 
+def deltas(chunks, answer_header):
+    """Split streamed chunks into (kind, value): "usage", "finish", and the displayable
+    "header", "reasoning" and "content". Shared with callers that import it.
+
+    The model streams chain-of-thought on its own field. Show it, but it is never the
+    answer - a run can spend its whole budget there and return nothing.
+    """
+    in_reasoning = False
+    for chunk in chunks:
+        if chunk.get("usage"):
+            yield "usage", chunk["usage"]
+        choices = chunk.get("choices") or []
+        if not choices:
+            continue                          # the usage-only final frame carries no choices
+        if choices[0].get("finish_reason"):
+            yield "finish", choices[0]["finish_reason"]
+        d = choices[0].get("delta") or {}
+        r = d.get("reasoning_content")
+        if r:
+            if not in_reasoning:
+                yield "header", "\n[reasoning]\n"
+                in_reasoning = True
+            yield "reasoning", r
+            continue
+        piece = d.get("content") or ""
+        if piece and in_reasoning:
+            yield "header", f"\n\n{answer_header}\n"
+            in_reasoning = False
+        if piece:
+            yield "content", piece
+
+
 def stream(key, system, user, out_path, timeout, effort):
     """Stream to a .partial beside --out. Return (content, reasoning_chars, usage, partial).
 
@@ -295,35 +340,19 @@ def stream(key, system, user, out_path, timeout, effort):
         out.flush()
         to_live(t)
 
-    content, reasoning_chars, usage, in_reasoning = [], 0, None, False
-    finish = None
+    content, reasoning_chars, usage, finish = [], 0, None, None
     try:
-        for chunk in sse_chunks(key, system, user, timeout, effort):
-            if chunk.get("usage"):
-                usage = chunk["usage"]
-            choices = chunk.get("choices") or []
-            if not choices:
-                continue                      # the usage-only final frame carries no choices
-            if choices[0].get("finish_reason"):
-                finish = choices[0]["finish_reason"]
-            d = choices[0].get("delta") or {}
-            # The model streams chain-of-thought on its own field. Show it, but it is
-            # never the answer - a run can spend its whole budget here and return nothing.
-            r = d.get("reasoning_content")
-            if r:
-                if not in_reasoning:
-                    emit("\n[reasoning]\n")
-                    in_reasoning = True
-                reasoning_chars += len(r)
-                emit(r)
-                continue
-            piece = d.get("content") or ""
-            if piece and in_reasoning:
-                emit("\n\n[findings]\n")
-                in_reasoning = False
-            if piece:
-                emit(piece)
-                content.append(piece)
+        for kind, v in deltas(sse_chunks(key, system, user, timeout, effort), "[findings]"):
+            if kind == "usage":
+                usage = v
+            elif kind == "finish":
+                finish = v
+            else:
+                emit(v)
+                if kind == "reasoning":
+                    reasoning_chars += len(v)
+                elif kind == "content":
+                    content.append(v)
         # A reply cut off at the token limit still ends with a well-formed [DONE], so the
         # transport checks above all pass and the result has the exact shape of a finished
         # critique. The only signal that the model stopped against its will is finish_reason,
@@ -360,13 +389,17 @@ def stream(key, system, user, out_path, timeout, effort):
 def main():
     ap = argparse.ArgumentParser(description="Adversarial critique. Free-form, no schema.")
     ap.add_argument("brief", help="markdown file: what you want attacked, and the questions")
-    ap.add_argument("--out", required=True, help="transcript file (appended)")
+    ap.add_argument("--out", required=True,
+                    help="transcript file (must not exist; never appended)")
     ap.add_argument("--source", action="append", default=[], metavar="FILE",
                     help="paste a file verbatim into the brief; repeatable")
     ap.add_argument("--round2", metavar="TRANSCRIPT",
                     help="feed a previous transcript's findings back and ask if they were closed")
-    ap.add_argument("--system", default=str(PROMPT_FILE),
-                    help=f"review prose (default {PROMPT_FILE})")
+    ap.add_argument("--mode", choices=sorted(PROMPT_FILES), default="default",
+                    help="review prose: 'research' attacks a research corpus (claims vs sources, "
+                         "tier inflation, blindspots, contradictions) instead of a design")
+    ap.add_argument("--system", default=None,
+                    help=f"review prose, overriding --mode (default {PROMPT_FILE})")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds")
     ap.add_argument("--deep", action="store_true",
                     help=f"reason at {EFFORT_DEEP!r} instead of {EFFORT_DEFAULT!r}: roughly six "
@@ -374,8 +407,16 @@ def main():
                          f"earns it")
     ap.add_argument("--require-marking", action="store_true",
                     help="exit 5 unless every numbered finding carries its own [V]/[I]")
+    ap.add_argument("--worker", action="store_true",
+                    help="worker mode: run --system as-is; the reply is data, so skip the "
+                         "[V]/[I] marking check and write no findings sidecar")
     args = ap.parse_args()
+    if args.worker and not args.system:
+        die("--worker needs --system: a worker has no default prompt")
+    if args.worker and args.round2:
+        die("--worker has no sidecar, so it cannot be combined with --round2")
 
+    args.system = args.system or str(PROMPT_FILES[args.mode])
     # Every usage error is settled before the call. A bad --out path used to surface after the
     # model had already been paid for, reported as "the API call failed" with the API's exit code.
     if not Path(args.brief).is_file():
@@ -394,15 +435,31 @@ def main():
         die(f"--out is a directory: {out}")
     if not out.parent.is_dir():
         die(f"--out points into a directory that does not exist: {out.parent}")
-    system = Path(args.system).read_text()
-    user = build_input(args.brief, args.source, args.round2)
+    # Never append: a later reader saw stale critiques above the new one and could not tell which
+    # run a finding came from. One file, one run; a new round gets a new path.
+    if out.exists():
+        die(f"--out already exists: {out}. This script never appends - pick a new path "
+            f"(e.g. round1b.md).")
+    if findings_path(out).exists():
+        die(f"{findings_path(out)} is a findings sidecar from an earlier run and would be "
+            f"overwritten or confused with this run. Pick a new --out path.")
+    # An unreadable input (mode 000, not UTF-8, gone since the is_file checks) used to escape as a
+    # traceback with exit 1, a code the docs never list. It is a usage error, caught before any call.
+    try:
+        system = Path(args.system).read_text()
+        # The source hashes are re-checked before promotion: an edit while the run is in flight
+        # means the critic reviewed an old copy, which nothing else would show.
+        user, src_hashes = build_input(args.brief, args.source, args.round2)
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"could not read an input file: {e}")
 
     key = api_key()
 
     effort = EFFORT_DEEP if args.deep else EFFORT_DEFAULT
     print(f"critique: {MODEL}, effort {effort}, {len(user.encode()):,} bytes in"
           + (f", {len(args.source)} source file(s)" if args.source else "")
-          + (", round 2" if args.round2 else ""))
+          + (", round 2" if args.round2 else "")
+          + (", research mode" if args.mode == "research" else ""))
     try:
         content, reasoning_chars, usage, partial = stream(
             key, system, user, out, args.timeout, effort)
@@ -437,27 +494,43 @@ def main():
 
     # An unmarked reply is not a failure - a short brief gets a short answer - but the reader is
     # told to treat unmarked claims as inferred, so it must be visible in the artifact itself.
-    marked = is_marked(content)
+    marked = args.worker or is_marked(content)
     trailer = "" if marked else (
         "\n[unmarked] A numbered finding here carries no [V]/[I] of its own. Treat "
         "every factual claim "
         "in it as inferred and check it against source.\n")
 
+    for s, h in src_hashes.items():
+        try:
+            now = hashlib.sha256(Path(s).read_bytes()).hexdigest()
+        except OSError:
+            now = None
+        if now != h:
+            print(f"critique: WARNING - {s} changed during this run - this critique reviewed "
+                  f"the copy read at launch.", file=sys.stderr)
+            trailer += (f"\n[source-changed] {s} changed during this run - this critique "
+                        f"reviewed the copy read at launch\n")
+
     # Promotion is atomic: write the whole new content to a unique temp beside --out, then
-    # rename. Appending in place meant a crash mid-write could leave --out holding half a
+    # link it into place. Writing --out in place meant a crash mid-write could leave it holding half a
     # transcript. The temp name must be unique for the same reason the partial's is - a fixed
     # .promote let a second run truncate the first run's finished file before its rename, so
     # --out ended up with neither the old content nor the new one.
     # Every step below can raise OSError. Uncaught, a full disk gave Python's exit 1 - a code the
-    # docs never list - possibly after os.replace had already promoted the file. Map it to 4 and
+    # docs never list - possibly after the link had already promoted the file. Map it to 4 and
     # say which side of the rename it fell on, which is all the reader needs to know.
     try:
-        existing = out.read_text() if out.exists() else ""
         fd, tmp_name = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".promote")
         with os.fdopen(fd, "w") as dst:
-            dst.write(existing + partial.read_text() + trailer)
+            dst.write(partial.read_text() + trailer)
         os.chmod(tmp_name, 0o644)      # mkstemp gives 600; --out is a file the user reads
-        os.replace(tmp_name, out)
+        # link, not replace: link refuses an --out that appeared since the launch check (a second
+        # run on the same path), where replace would silently discard the run that got there first.
+        try:
+            os.link(tmp_name, out)
+        finally:
+            with contextlib.suppress(OSError):   # a stray temp must not misreport the promotion
+                os.unlink(tmp_name)
     except OSError as e:
         die(f"the critique was received but could not be written: {e}\n"
             f"  {out} was NOT updated. The text is at {partial}, so nothing is lost.", code=4)
@@ -474,16 +547,41 @@ def main():
                 f"given. The critique is in {out}; no findings sidecar was written, so it cannot "
                 f"be fed to --round2 unexamined.", code=5)
 
+    if args.worker:
+        print(f"critique: worker reply written to {out}")
+        return
     # The findings, exactly as received, for --round2 to read back without parsing anything.
     # This is past the rename, so --out already holds the critique. Say so - a reader who is told
     # only "it failed" would re-run a critique they have already paid for and already have.
+    # Then one sha line per input this run reviewed, so a gate can tell WHICH plan the
+    # critique backs. A source edited mid-run is left out: the critic saw the
+    # launch copy, so binding the new text would vouch for words it never read. The brief too.
     try:
-        findings_path(out).write_text(content)
-    except OSError as e:
+        binds = []
+        for s, h in src_hashes.items():
+            raw = Path(s).read_bytes()
+            if hashlib.sha256(raw).hexdigest() == h:
+                kind = "brief" if s == args.brief else "source"
+                binds.append(f"{kind}-sha256: {plan_sha256(raw.decode())}")
+        findings_path(out).write_text(content.rstrip("\n") + "\n\n" + "\n".join(binds) + "\n")
+    except (OSError, UnicodeDecodeError) as e:
         die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"
             f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the findings out "
             f"of {out} by hand.", code=4)
     print(f"critique: findings written to {out}")
+
+
+# The pre-flight pass marker a plan checker appends as a plan's last line.
+PREFLIGHT_LINE = re.compile(r"^<!--\s*preflight:.*-->$")
+
+
+def plan_sha256(text):
+    """sha256 of a text as a gate compares a plan: lines right-stripped, the pre-flight
+    marker line dropped, blank ends trimmed. The plan file usually reaches this script as a
+    --source before pre-flight passes, while ExitPlanMode carries the file's text with the marker,
+    so both sides normalise here, in one function the gate imports."""
+    lines = [l.rstrip() for l in text.splitlines() if not PREFLIGHT_LINE.match(l.strip())]
+    return hashlib.sha256("\n".join(lines).strip().encode("utf-8")).hexdigest()
 
 
 if __name__ == "__main__":

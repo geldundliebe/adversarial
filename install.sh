@@ -27,7 +27,7 @@ ask() {                      # ask "question" -> 0 for yes, 1 for no. Defaults t
 }
 
 say "adversarial - install"
-say "Three files into ~/.claude/skills/, and your API key where your shell can find it."
+say "The skill into ~/.claude/skills/, and your API key where your shell can find it."
 
 # ---------------------------------------------------------------- 1. Python
 step "1. Checking Python"
@@ -47,7 +47,8 @@ say "  $($PY -V) at $(command -v "$PY")"
 # ---------------------------------------------------------------- 2. The skill
 step "2. Installing the skill"
 [ -d "$SRC" ] || die "cannot find $SRC. Run this script from inside the cloned repo."
-for f in SKILL.md critique.py critique-prompt.md; do
+for f in SKILL.md critique.py critique-prompt.md critique-prompt-research.md \
+         condense.py qcheck.py ds-reader-prompt.md ds-cold-prompt.md; do
     [ -f "$SRC/$f" ] || die "$SRC is missing $f, so the clone is incomplete."
 done
 # Replace rather than merge. A previous install can hold files this version renamed or dropped,

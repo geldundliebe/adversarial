@@ -287,19 +287,37 @@ def test_unmarked_reply_is_visible_and_gateable():
         check("a marked reply passes --require-marking", rc == 0, f"got {rc}")
 
 
-def test_promotion_is_atomic():
-    print("\nPromotion - a crash must leave the old file or the new one, never a half")
+def test_taken_out_is_refused():
+    print("\nA taken --out - the script never appends, so it must refuse and touch nothing")
+    real = c.stream
+    for before in ("ROUND ONE\n", ""):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            brief = d / "b.md"; brief.write_text("# Brief\n\nhi\n")
+            out = d / "r.md"; out.write_text(before)
+            calls = []
+            c.stream = lambda *a, **k: calls.append(1) or real(*a, **k)
+            try:
+                rc = run_main([str(brief), "--out", str(out)],
+                              frame('{"content":"round two [V]"}') + DONE)
+            finally:
+                c.stream = real
+            label = "a taken" if before else "an empty"
+            check(f"{label} --out exits 2", rc == 2, rc)
+            check("...before the API is called", not calls)
+            check("...and is left exactly as it was", out.read_text() == before)
+            check("...with nothing else left in the directory",
+                  sorted(p.name for p in d.iterdir()) == ["b.md", "r.md"])
+    # A fresh --out still works, and a successful run leaves no temp behind.
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         brief = d / "b.md"; brief.write_text("# Brief\n\nhi\n")
-        out = d / "r.md"; out.write_text("ROUND ONE\n")
+        out = d / "r.md"
         rc = run_main([str(brief), "--out", str(out)],
                       frame('{"content":"round two [V]"}') + DONE)
-        text = out.read_text()
-        check("promotion preserves what was already there", text.startswith("ROUND ONE\n"), rc)
-        check("promotion appends the new run", "round two [V]" in text)
-        check("no .promote temp is left behind", not list(d.glob("*.promote")))
-        check("no .partial is left behind", not list(d.glob("*.partial")))
+        check("a fresh --out is written", rc == 0 and "round two [V]" in out.read_text(), rc)
+        check("...leaving no .partial or .promote behind",
+              sorted(p.name for p in d.iterdir()) == ["b.md", "r.md", "r.md.findings"])
 
 
 def test_request_carries_the_effort_it_was_given():
@@ -336,7 +354,7 @@ for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_findings_survive_a_model_that_writes_the_marker,
           test_usage_errors_exit_2_before_the_api_call,
           test_marking_detection, test_unmarked_reply_is_visible_and_gateable,
-          test_promotion_is_atomic, test_request_carries_the_effort_it_was_given,
+          test_taken_out_is_refused, test_request_carries_the_effort_it_was_given,
           test_model_level_truncation_is_not_a_finished_critique):
     t()
 
