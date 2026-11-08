@@ -57,9 +57,23 @@ with tempfile.TemporaryDirectory() as d:
     check("...and kept", (dest / "notes.md").is_file())
 
 with tempfile.TemporaryDirectory() as d:
-    home, dest = seeded(d)
+    home, dest = seeded(d, extra="SKILL.md ")
     out = install(home)
-    check("a clean copy is replaced", "replacing the existing install" in out, out[-200:])
+    check("a name that differs only by a trailing space is refused", "./SKILL.md " in out, out[-200:])
+
+with tempfile.TemporaryDirectory() as d:
+    home, dest = seeded(Path(d) / "home")
+    mine = Path(d) / "mine.md"; mine.write_text("my own notes\n")
+    (dest / "notes.md").symlink_to(mine)
+    out = install(home)
+    check("a symlink to a file outside the repo is refused", "./notes.md" in out, out[-200:])
+
+with tempfile.TemporaryDirectory() as d:
+    home, dest = seeded(d)
+    (dest / ".DS_Store").write_bytes(b"\0finder")
+    out = install(home)
+    check("a clean copy is replaced, Finder's .DS_Store notwithstanding",
+          "replacing the existing install" in out, out[-200:])
 
 with tempfile.TemporaryDirectory() as d:
     home, dest = seeded(d, edit="critique.py")

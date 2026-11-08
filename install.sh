@@ -12,9 +12,9 @@
 set -eu
 
 FORCE=0
-case ${1:-} in
-    "") ;;
-    --force) FORCE=1 ;;
+case $#:${1:-} in
+    0:) ;;
+    1:--force) FORCE=1 ;;
     *) printf 'usage: %s [--force]\n' "$0" >&2; exit 2 ;;
 esac
 
@@ -65,12 +65,17 @@ done
 if [ -d "$DEST" ] && [ "$FORCE" = 0 ]; then
     if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 &&
        [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = false ]; then
-        alien=$(cd "$DEST" && find . -type f ! -path '*/__pycache__/*' | sort | while read -r f; do
+        # Symlinks too - their target's content is hashed. IFS= keeps a trailing space in a name,
+        # or "SKILL.md " would be checked as SKILL.md and then deleted unchecked.
+        alien=$(cd "$DEST" && find . ! -type d ! -path '*/__pycache__/*' ! -name .DS_Store |
+                sort | while IFS= read -r f; do
             git -C "$REPO" cat-file -e "$(git -C "$REPO" hash-object "$DEST/$f")" 2>/dev/null || say "  $f"
         done)
         how="not from this repo's history"
     else
-        alien=$(diff -rq -x __pycache__ "$SRC" "$DEST" 2>&1 || true)
+        # ponytail: refuses an untouched older install too, since an older file and an edited one
+        # look alike without history; such upgrades need --force. A version stamp would fix it.
+        alien=$(diff -rq -x __pycache__ -x .DS_Store "$SRC" "$DEST" 2>&1 || true)
         how="different from this clone (no full git history here to check against)"
     fi
     [ -z "$alien" ] || die "the install at $DEST holds files $how:
