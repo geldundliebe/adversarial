@@ -48,7 +48,8 @@ Rules of engagement, and the first one is the one that makes you useful:
   not prose saying you verified it — the two literals, because a reader and a script both have to
   find them, and prose that merely contains the word "verified" is indistinguishable from a claim
   that was actually checked. There is no third category: [X] is not a marking. A claim you cannot
-  check is an [I], or it is a claim you should not be making.
+  check is an [I], or it is a claim you should not be making. Write the literal bare, never inside
+  backticks: a backticked marking is a quotation and does not count.
 - Number every finding, and put its marking in its own heading line, e.g. "## 3. [V] Title".
   A finding with no marking in it is dropped by the reader's tooling, and an unmarked reply
   has already cost two rounds of hand-extraction. If a finding mixes both, the heading carries
