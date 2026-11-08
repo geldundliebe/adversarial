@@ -320,6 +320,25 @@ def test_taken_out_is_refused():
               sorted(p.name for p in d.iterdir()) == ["b.md", "r.md", "r.md.findings"])
 
 
+def test_backticked_markings_are_named():
+    """Two real runs wrote every marking as `[V]` and hit exit 5 with no hint why. The gate stays
+    closed - a backticked marking is a quotation - but the error must say what to fix."""
+    print("\nBackticked markings - the gate stays closed, and the error says why")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        brief = d / "b.md"; brief.write_text("# Brief\n\nhi\n")
+        body = frame(json.dumps({"content": "## 1. `[V]` one\n\n## 2. `[I]` two\n"})) + DONE
+        err = io.StringIO()
+        old, sys.stderr = sys.stderr, err
+        try:
+            rc = run_main([str(brief), "--out", str(d / "r.md"), "--require-marking"], body)
+        finally:
+            sys.stderr = old
+        check("an all-backticked critique exits 5", rc == 5, f"got {rc}")
+        check("...and the error names the backticks",
+              "2 markings were inside backticks" in err.getvalue(), err.getvalue()[-160:])
+
+
 def test_request_carries_the_effort_it_was_given():
     """The five-minute default was invisible: nothing in the body named an effort, so DeepSeek
     applied its own "high" and no reader of this file could have seen it. Assert on the bytes
@@ -354,7 +373,8 @@ for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_findings_survive_a_model_that_writes_the_marker,
           test_usage_errors_exit_2_before_the_api_call,
           test_marking_detection, test_unmarked_reply_is_visible_and_gateable,
-          test_taken_out_is_refused, test_request_carries_the_effort_it_was_given,
+          test_taken_out_is_refused, test_backticked_markings_are_named,
+          test_request_carries_the_effort_it_was_given,
           test_model_level_truncation_is_not_a_finished_critique):
     t()
 

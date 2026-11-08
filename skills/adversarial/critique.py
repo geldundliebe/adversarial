@@ -116,6 +116,12 @@ FENCE_RE = re.compile(r"^\s{0,3}```.*?^\s{0,3}```", re.M | re.S)
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 
 
+def backticked(content):
+    """How many markings sit inside inline code, outside fences - for the error text only, so a
+    critic that wrote every marking as `[V]` is told why the gate refused it."""
+    return sum(len(MARKING_RE.findall(m)) for m in INLINE_CODE_RE.findall(FENCE_RE.sub("", content)))
+
+
 def is_marked(content):
     """Does every numbered finding carry a [V]/[I] of its own, ignoring quoted text?
 
@@ -540,12 +546,14 @@ def main():
         pass                           # a stray temp is untidy, not a failure worth an exit code
 
     if not marked:
+        n = backticked(content)
+        why = f" {n} markings were inside backticks, which do not count." if n else ""
         print("critique: WARNING - a numbered finding carries no [V]/[I] of its own. "
-              "Treat every factual claim in it as inferred.", file=sys.stderr)
+              f"Treat every factual claim in it as inferred.{why}", file=sys.stderr)
         if args.require_marking:
             die(f"a numbered finding carries no [V]/[I] of its own, and --require-marking was "
-                f"given. The critique is in {out}; no findings sidecar was written, so it cannot "
-                f"be fed to --round2 unexamined.", code=5)
+                f"given.{why} The critique is in {out}; no findings sidecar was written, so it "
+                f"cannot be fed to --round2 unexamined.", code=5)
 
     if args.worker:
         print(f"critique: worker reply written to {out}")
