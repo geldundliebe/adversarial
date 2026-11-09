@@ -158,8 +158,10 @@ def findings_path(out_path):
 
 
 def build_input(brief_path, sources, round2_path):
-    """Return (text, {source: sha256}). The hash is of the very bytes pasted - a second read
-    would let an edit between the two go unseen."""
+    """Return (text, {source: plan_sha256}). The hash is of the very bytes pasted - a second read
+    would let an edit between the two go unseen. It is plan_sha256, not the raw digest: a pre-flight
+    pass marker appended mid-run is not an edit, and a raw digest dropped the gate binding over it
+    (2026-11-09: a plan's critique and its pre-flight ran together, and the gate refused the plan)."""
     parts = []
     hashes = {}
     if round2_path:
@@ -174,7 +176,7 @@ def build_input(brief_path, sources, round2_path):
             "points that were accepted and fixed.\n\n"
             "## YOUR EARLIER FINDINGS\n\n" + prev + "\n\n---\n")
     braw = Path(brief_path).read_bytes()
-    hashes[brief_path] = hashlib.sha256(braw).hexdigest()
+    hashes[brief_path] = plan_sha256(braw.decode())
     parts.append(braw.decode())
     for s in sources:
         p = Path(s)
@@ -183,7 +185,7 @@ def build_input(brief_path, sources, round2_path):
         lang = {"py": "python", "sh": "bash", "json": "json", "md": "markdown"}.get(
             p.suffix.lstrip("."), "")
         raw = p.read_bytes()
-        hashes[s] = hashlib.sha256(raw).hexdigest()
+        hashes[s] = plan_sha256(raw.decode())
         parts.append(f"\n---\n\n### SOURCE, pasted verbatim: `{p}`\n\n```{lang}\n"
                      f"{raw.decode()}\n```\n")
     text = "\n".join(parts)
@@ -508,8 +510,8 @@ def main():
 
     for s, h in src_hashes.items():
         try:
-            now = hashlib.sha256(Path(s).read_bytes()).hexdigest()
-        except OSError:
+            now = plan_sha256(Path(s).read_text())
+        except (OSError, UnicodeDecodeError):
             now = None
         if now != h:
             print(f"critique: WARNING - {s} changed during this run - this critique reviewed "
@@ -567,10 +569,9 @@ def main():
     try:
         binds = []
         for s, h in src_hashes.items():
-            raw = Path(s).read_bytes()
-            if hashlib.sha256(raw).hexdigest() == h:
+            if plan_sha256(Path(s).read_text()) == h:
                 kind = "brief" if s == args.brief else "source"
-                binds.append(f"{kind}-sha256: {plan_sha256(raw.decode())}")
+                binds.append(f"{kind}-sha256: {h}")
         findings_path(out).write_text(content.rstrip("\n") + "\n\n" + "\n".join(binds) + "\n")
     except (OSError, UnicodeDecodeError) as e:
         die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"

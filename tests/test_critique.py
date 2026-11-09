@@ -368,6 +368,37 @@ def test_request_carries_the_effort_it_was_given():
           c.MODEL in ("deepseek-v4-flash", "deepseek-v4-pro"), c.MODEL)
 
 
+def test_preflight_marker_mid_run_keeps_the_binding():
+    """2026-11-09: a plan's pre-flight appended its pass marker while the critique ran. The raw
+    digest saw a change, dropped the plan's source-sha256 line, and the gate refused a plan whose
+    content the critic had read in full. A real edit mid-run must still drop it."""
+    print("\nGate binding - a pre-flight marker is not an edit")
+    for label, mutate, want in (
+            ("marker appended", "\n<!-- preflight: pass sha256=" + "0" * 64 + " -->\n", True),
+            ("content edited", "\nA new step nobody reviewed.\n", False)):
+        with tempfile.TemporaryDirectory() as d:
+            brief, plan, out = Path(d) / "brief.md", Path(d) / "plan.md", Path(d) / "r1.md"
+            brief.write_text("Attack the plan.\n")
+            plan.write_text("# Plan\n\nStep 1: do the thing.\n")
+            launch = c.plan_sha256(plan.read_text())
+
+            def mid_run(req, timeout=None, _plan=plan, _mutate=mutate):
+                with open(_plan, "a") as f:
+                    f.write(_mutate)
+                return io.BytesIO((frame('{"content":"1. Finding. [V]"}') + DONE).encode())
+
+            urllib.request.urlopen = mid_run
+            os.environ["DEEPSEEK_API_KEY"] = "sk-fake"
+            sys.argv = ["critique.py", str(brief), "--out", str(out), "--source", str(plan)]
+            try:
+                c.main()
+            except SystemExit as e:
+                check(f"{label}: main finishes", not e.code, f"exit {e.code}")
+            side = c.findings_path(out).read_text() if c.findings_path(out).is_file() else ""
+            check(f"{label}: binding {'kept' if want else 'dropped'}",
+                  (f"source-sha256: {launch}" in side) == want, side[-200:])
+
+
 for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_temp_files_are_unique_and_unhijackable,
           test_findings_survive_a_model_that_writes_the_marker,
@@ -375,7 +406,8 @@ for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_marking_detection, test_unmarked_reply_is_visible_and_gateable,
           test_taken_out_is_refused, test_backticked_markings_are_named,
           test_request_carries_the_effort_it_was_given,
-          test_model_level_truncation_is_not_a_finished_critique):
+          test_model_level_truncation_is_not_a_finished_critique,
+          test_preflight_marker_mid_run_keeps_the_binding):
     t()
 
 print()
