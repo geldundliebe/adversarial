@@ -408,6 +408,10 @@ def test_volatile_sections_do_not_move_the_plan_hash():
     check("blindspots edit keeps the hash", c.plan_sha256(base.replace("- none", "- none; note")) == h)
     check("context edit keeps the hash", c.plan_sha256(base.replace("why", "other why")) == h)
     check("step edit moves the hash", c.plan_sha256(base.replace("edit the hash", "edit more")) != h)
+    after = base + "# Verification\nrun x\n"   # a level-1 heading after Blindspots ends the skipped section
+    check("a section after Blindspots stays hashed", c.plan_sha256(after) != c.plan_sha256(after.replace("run x", "run y")))
+    fenced = "## First step\n```\n## Context\nquoted\n```\n"   # a heading quoted in a code fence is content
+    check("a fenced heading skips nothing", c.plan_sha256(fenced) != c.plan_sha256(fenced.replace("quoted", "other")))
 
 
 for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,

@@ -590,12 +590,14 @@ def plan_sha256(text):
     marker line dropped, blank ends trimmed. The plan file usually reaches this script as a
     --source before pre-flight passes, while ExitPlanMode carries the file's text with the marker,
     so both sides normalise here, in one function the gate imports."""
-    lines, skip = [], False
+    lines, skip, fence = [], False, False
     for l in text.splitlines():
         if PREFLIGHT_LINE.match(l.strip()):
             continue
-        if l.startswith("## "):   # volatile sections: folding a critique's findings into them must not void it
-            skip = l[3:].strip().lower() in VOLATILE_SECTIONS
+        if l.lstrip().startswith(("```", "~~~")):
+            fence = not fence   # a heading quoted inside a code fence is content, not a section
+        elif not fence and re.match(r"#{1,2} ", l):   # volatile sections: folding a critique's findings into them must not void it
+            skip = l.lstrip("#").strip().lower() in VOLATILE_SECTIONS   # any level-1/2 heading ends the previous section
         if not skip:
             lines.append(l.rstrip())
     return hashlib.sha256("\n".join(lines).strip().encode("utf-8")).hexdigest()
