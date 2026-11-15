@@ -399,6 +399,17 @@ def test_preflight_marker_mid_run_keeps_the_binding():
                   (f"source-sha256: {launch}" in side) == want, side[-200:])
 
 
+def test_volatile_sections_do_not_move_the_plan_hash():
+    """Folding a critique's own findings into Blindspots or Context re-armed the gate and forced
+    another round (five projects, 2026-11-12..14). The step and verification stay hashed."""
+    print("\nGate binding - volatile sections")
+    base = "## Context\nwhy\n## First step\nedit the hash\n## Blindspots\n- none\n"
+    h = c.plan_sha256(base)
+    check("blindspots edit keeps the hash", c.plan_sha256(base.replace("- none", "- none; note")) == h)
+    check("context edit keeps the hash", c.plan_sha256(base.replace("why", "other why")) == h)
+    check("step edit moves the hash", c.plan_sha256(base.replace("edit the hash", "edit more")) != h)
+
+
 for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_temp_files_are_unique_and_unhijackable,
           test_findings_survive_a_model_that_writes_the_marker,
@@ -407,7 +418,8 @@ for t in (test_sse_parsing, test_out_is_never_written_by_a_failed_run,
           test_taken_out_is_refused, test_backticked_markings_are_named,
           test_request_carries_the_effort_it_was_given,
           test_model_level_truncation_is_not_a_finished_critique,
-          test_preflight_marker_mid_run_keeps_the_binding):
+          test_preflight_marker_mid_run_keeps_the_binding,
+          test_volatile_sections_do_not_move_the_plan_hash):
     t()
 
 print()

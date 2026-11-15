@@ -582,6 +582,7 @@ def main():
 
 # The pre-flight pass marker a plan checker appends as a plan's last line.
 PREFLIGHT_LINE = re.compile(r"^<!--\s*preflight:.*-->$")
+VOLATILE_SECTIONS = {"context", "blindspots", "carried knowledge"}
 
 
 def plan_sha256(text):
@@ -589,7 +590,14 @@ def plan_sha256(text):
     marker line dropped, blank ends trimmed. The plan file usually reaches this script as a
     --source before pre-flight passes, while ExitPlanMode carries the file's text with the marker,
     so both sides normalise here, in one function the gate imports."""
-    lines = [l.rstrip() for l in text.splitlines() if not PREFLIGHT_LINE.match(l.strip())]
+    lines, skip = [], False
+    for l in text.splitlines():
+        if PREFLIGHT_LINE.match(l.strip()):
+            continue
+        if l.startswith("## "):   # volatile sections: folding a critique's findings into them must not void it
+            skip = l[3:].strip().lower() in VOLATILE_SECTIONS
+        if not skip:
+            lines.append(l.rstrip())
     return hashlib.sha256("\n".join(lines).strip().encode("utf-8")).hexdigest()
 
 
