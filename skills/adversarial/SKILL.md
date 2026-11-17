@@ -85,7 +85,7 @@ The brief decides the quality of the result far more than the model does.
 ### Two rounds, then stop
 
 Round two sends the revision back with the previous findings attached and rules on one question:
-were they closed, or papered over? A third round means the premise is wrong, not the wording.
+were they closed, or papered over? A third round means the premise is wrong, not the wording. After round 2, edit the plan to answer it, then bind it with no model call: `critique.py --rebind ROUND2_OUT PLAN` (needs a marked round-2 sidecar; repeatable, each logged).
 
 A successful run writes `<out>.findings` beside the transcript, holding the findings verbatim, then ending with `brief-sha256:` / `source-sha256:` lines that a gate hook can use to bind a critique to the plan it reviewed.
 `--round2` reads that file, never the transcript, so the reasoning is never fed back. Pass the
