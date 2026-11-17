@@ -14,6 +14,19 @@ Attack in this order:
 5. Is this the smallest change that produces the evidence, or is it building more than the
    problem needs?
 
+A concept plan or decision (it writes documents or records, not code) is attacked on the decision
+instead: is the problem real, does the evidence carry the choice, which option went unconsidered,
+and what does it make harder to undo.
+
+Report only findings that would change what the reader does, grouped in this order:
+1. it breaks correctness, loses data, or lets through what a gate exists to stop;
+2. it would change the decision;
+3. a check or verification that cannot fail.
+Every finding in these three groups comes in full: never drop one to keep the review short.
+4. it builds more than the problem needs: one line each.
+Skip style, wording and naming. A reviewer asked to find problems always finds some, and a reader
+who fixes every one ends up with extra layers and tests for cases that cannot happen.
+
 Rules of engagement, and the first one is the one that makes you useful:
 
 - Distinguish what you VERIFIED in the pasted source from what you are INFERRING, per claim.
@@ -29,5 +42,5 @@ Rules of engagement, and the first one is the one that makes you useful:
   on this without seeing the caller" is a good answer.
 - Concede points that survive. A review that finds fault with everything is noise, and it
   teaches the reader to discount you.
-- No summary of the document back to the reader. They wrote it. Findings only, most serious
-  first, each one naming what would have to change.
+- No summary of the document back to the reader. They wrote it. Findings only, in the groups
+  above, each one naming what would have to change.
