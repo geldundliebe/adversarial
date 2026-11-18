@@ -178,6 +178,29 @@ def preflight_or_die(paths):
                 f"Fix it, then re-run:\n{r.stdout}{r.stderr}".rstrip())
 
 
+# CSR-47: what may leave ~/.claude for DeepSeek. Anything else under it (projects/, state/,
+# transcripts, plans/) is refused before a byte is sent; files outside ~/.claude are not ours to
+# police. ponytail: applies to --source and --system, not the hand-written brief; widen if a brief
+# ever gets pasted from private state.
+SEND_ALLOWED = ("skills", "hooks", "scripts")
+
+
+def check_sendable(paths):
+    home = Path(os.environ.get("CLAUDE_HOME") or Path.home() / ".claude").resolve()
+    for p in paths:
+        try:
+            parts = Path(p).resolve().relative_to(home).parts
+        except ValueError:
+            continue
+        if parts[:2] == (".claude", "worktrees"):  # an agent worktree mirrors the repo root
+            parts = parts[3:]
+        if parts == ("CLAUDE.md",) or parts[:1] and parts[0] in SEND_ALLOWED:
+            continue
+        die(f"{p} is inside {home} but outside the send allowlist "
+            f"({', '.join(d + '/' for d in SEND_ALLOWED)}, CLAUDE.md), so nothing was sent to "
+            f"DeepSeek. Copy what you need into a scratch file outside {home} if you mean it.")
+
+
 def build_input(brief_path, sources, round2_path):
     """Return (text, {source: plan_sha256}). The hash is of the very bytes pasted - a second read
     would let an edit between the two go unseen. It is plan_sha256, not the raw digest: a pre-flight
@@ -489,6 +512,7 @@ def main():
         die(f"no such brief: {args.brief}")
     if not Path(args.system).is_file():
         die(f"no review prose at {args.system}")
+    check_sendable([args.system, *args.source])
     if args.round2:
         if not Path(args.round2).is_file():
             die(f"no such round 2 transcript: {args.round2}")
