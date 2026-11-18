@@ -46,6 +46,8 @@ python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 `--out` must be a new path (the script refuses a taken one). A `[source-changed]` stamp means the
 critique reviewed the launch copy of that file — re-run before acting.
 
+A plan (the brief or a `--source` carrying the `<!-- project: ... -->` line) runs `scripts/run_preflight.py --check` first; if it fails the run exits 2 with the failures and spends no tokens, since a fix made after the critique changes the plan's sha and costs a second paid critique. `--mode research` and `--worker` skip it.
+
 Add `--require-marking` to refuse a reply in which any numbered finding carries no `[V]`/`[I]`
 of its own. Worth using
 whenever the findings will be acted on rather than read: it withholds the sidecar, so an unmarked
