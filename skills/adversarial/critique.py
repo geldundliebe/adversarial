@@ -157,6 +157,27 @@ def findings_path(out_path):
 # are written to a sidecar at the moment they are known and read back from there.
 
 
+PLAN_DECL = re.compile(r"^<!--\s*project:", re.M)
+PREFLIGHT = Path(__file__).resolve().parents[2] / "scripts" / "run_preflight.py"
+
+
+def preflight_or_die(paths):
+    """A plan (an input carrying the project declaration every plan opens with) must pass the free
+    pre-flight before it is sent: a fix made after the critique changes the plan's sha and costs a
+    second paid critique (CSR-95). Refuses with the pre-flight's own output, spending no tokens.
+    No scripts/run_preflight.py beside the skill (a project-local install) means no check."""
+    if not PREFLIGHT.is_file():
+        return
+    for p in paths:
+        if not PLAN_DECL.search(Path(p).read_text()):
+            continue
+        r = subprocess.run([sys.executable, str(PREFLIGHT), "--check", str(p)],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            die(f"{p} fails the plan pre-flight, so it was not sent (no critic tokens spent). "
+                f"Fix it, then re-run:\n{r.stdout}{r.stderr}".rstrip())
+
+
 def build_input(brief_path, sources, round2_path):
     """Return (text, {source: plan_sha256}). The hash is of the very bytes pasted - a second read
     would let an edit between the two go unseen. It is plan_sha256, not the raw digest: a pre-flight
@@ -497,6 +518,12 @@ def main():
         user, src_hashes = build_input(args.brief, args.source, args.round2)
     except (OSError, UnicodeDecodeError) as e:
         die(f"could not read an input file: {e}")
+
+    if args.mode == "default" and not args.worker:
+        try:
+            preflight_or_die([args.brief, *args.source])
+        except (OSError, UnicodeDecodeError) as e:
+            die(f"could not read an input file: {e}")
 
     key = api_key()
 
