@@ -27,9 +27,13 @@ Run the rounds you planned before the work goes live. A review by a model from t
 
 `critique.py`, in this skill's folder, sends a brief to `deepseek-v4-flash` and writes the reply
 to a transcript file. The reply is not an approval — the prompt instructs the model to find the
-reasons the work is wrong. That model name still resolves but is off DeepSeek's `GET /models`
-(checked 2026-10-01), so a sudden exit 2 across every brief means the name died, not the key —
-`MODEL` at the top of the script is the one line to change.
+reasons the work is wrong. `deepseek-v4-flash` is DeepSeek's live name; the old `deepseek-reasoner`
+alias was retired 2026-07-24 and is off `GET /models`. A sudden exit 2 across every brief means the
+name died, not the key — `MODEL` at the top of the script is the one line to change.
+
+Only files under `skills/`, `hooks/`, `scripts/` and the root `CLAUDE.md` of `~/.claude` may be sent
+(`--source`, `--system`): `projects/`, `state/`, transcripts and the rest of `~/.claude` are refused with
+exit 2 before anything is sent. Files outside `~/.claude` are not restricted.
 
 ## How to run it
 
