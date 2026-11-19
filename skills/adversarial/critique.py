@@ -194,6 +194,8 @@ def check_sendable(paths):
             continue
         if parts[:2] == (".claude", "worktrees"):  # an agent worktree mirrors the repo root
             parts = parts[3:]
+        elif parts[:1] == ("worktrees",):  # so does a build worktree
+            parts = parts[2:]
         if parts == ("CLAUDE.md",) or parts[:1] and parts[0] in SEND_ALLOWED:
             continue
         die(f"{p} is inside {home} but outside the send allowlist "
