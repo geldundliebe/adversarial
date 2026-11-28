@@ -7,7 +7,9 @@ description: >-
   review", "go adversarial on this" — treat that word alone as a direct request for this skill,
   needing no other phrasing. Also use when the user says "pressure test", "stress test", "red
   team", "poke holes in", "challenge this", "critique this", "sanity check this", "what's wrong
-  with this", "get a second opinion", "check my reasoning", or "argue against this". Reach for it
+  with this", "get a second opinion", "check my reasoning", or "argue against this". "Adversarial
+  yourself" or "blindspots yourself" asks for an inline self-critique and does not run the critic.
+  Reach for it
   unprompted, by default, whenever an analysis, a design or concept, or an implementation plan is
   about to be handed over or acted on — not only before a decision that is expensive to reverse,
   though those too: a schema about to be created, a migration about to run, an architecture about
