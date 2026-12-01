@@ -1,0 +1,2 @@
+# SC2016 (expressions in single quotes) is off: a quoted $ is deliberate here (owner ruling R181, 2026-12-01).
+disable=SC2016
