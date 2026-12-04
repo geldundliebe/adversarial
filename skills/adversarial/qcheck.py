@@ -31,7 +31,7 @@ rep, records = sys.argv[1], sys.argv[2:]
 rec_text = norm(" ".join(open(r, errors="replace").read() for r in records))
 CITE = re.compile(r"`?([\w./-]+\.(?:md|py|sh|json|js|css|swift)):(\d+)(?:-(\d+))?`?")
 QUOTE = re.compile(r'"((?:[^"\\\n]|\\.)*)"|“([^”\n]*)”')  # pair marks in order; a short quote's closer never opens the next; \" stays inside
-def found(quote, hay):
+def quote_in(quote, hay):
     """QUOTE sits in HAY; a `...`/`…` elision splits it into pieces that must each sit there (pieces under 8 chars skip)."""
     parts = [x for x in (norm(p).strip(" .…") for p in re.split(r"\.\.\.|…", quote)) if len(x) >= 8]
     return bool(parts) and all(x in hay for x in parts)
@@ -54,11 +54,11 @@ for ln in text.split("\n"):
             # a cite without its skill dir (`tokens-model.md:12`) resolves to every FROZEN file ending in that path
             cands = [p] if lines(p) is not None else [os.path.relpath(os.path.join(d, f), FROZEN) for d, _, fs in os.walk(FROZEN) for f in fs if os.path.join(d, f).endswith("/" + p)]
             if not cands: bad += 1; fails.append(f"NOFILE {p}: {quote[:80]}"); continue
-            if any(found(quote, norm(" ".join(lines(c)[max(0, a - 2):b + 1]))) for c in cands): ok += 1
+            if any(quote_in(quote, norm(" ".join(lines(c)[max(0, a - 2):b + 1]))) for c in cands): ok += 1
             else: bad += 1; fails.append(f"SKILL {p}:{a}: {quote[:100]}")
         elif len(quote.split()) >= 4:
             if not records: unanch += 1
-            elif found(quote, rec_text): ok += 1
+            elif quote_in(quote, rec_text): ok += 1
             else: bad += 1; fails.append(f"RECORD: {quote[:100]}")
 print(f"{os.path.basename(rep)}: {ok} ok, {bad} fail, {unanch} unanchored")
 for f in fails: print("  " + f)
