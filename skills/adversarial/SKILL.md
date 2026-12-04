@@ -52,7 +52,7 @@ python3 "$CRITIQUE" REVISED.md --out round2.md --round2 round1.md
 `--out` must be a new path (the script refuses a taken one). A `[source-changed]` stamp means the
 critique reviewed the launch copy of that file — re-run before acting.
 
-A plan in `~/.claude/plans/` goes in as the brief: `--source` refuses any `~/.claude` path outside `skills/`, `hooks/`, `scripts/` and `CLAUDE.md` before a byte is sent. A plan (the brief or a `--source` carrying the `<!-- project: ... -->` line) runs `scripts/run_preflight.py --check` first; if it fails the run exits 2 with the failures and spends no tokens, since a fix made after the critique changes the plan's sha and costs a second paid critique. `--mode research` and `--worker` skip it.
+A plan in `~/.claude/plans/` goes in as the brief. A plan (the brief or a `--source` carrying the `<!-- project: ... -->` line) runs `scripts/run_preflight.py --check` first; if it fails the run exits 2 with the failures and spends no tokens, since a fix made after the critique changes the plan's sha and costs a second paid critique. `--mode research` and `--worker` skip it.
 
 Add `--require-marking` to refuse a reply in which any numbered finding carries no `[V]`/`[I]`
 of its own. Worth using
@@ -176,7 +176,7 @@ file.
 
 ## Worker mode
 
-`--worker --system <prompt.md>` runs DeepSeek as a cheap reader, not a critic: your prompt is sent as-is, the `[V]`/`[I]` marking check is skipped and no findings sidecar is written (the reply is data). Use it for bulk reading and condensing where DeepSeek is cheaper. It is not meant for menial coding.
+`--worker --system <prompt.md>` runs DeepSeek as a cheap reader, not a critic: your prompt is sent as-is, the `[V]`/`[I]` marking check is skipped and no findings sidecar is written (the reply is data). Use it for bulk reading, condensing and heavy work where DeepSeek is cheaper.
 
     python3 critique.py brief.md --out reply.md --worker --system prompt.md --source big-file.txt
 
