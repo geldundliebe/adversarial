@@ -14,13 +14,16 @@ if sys.argv[1:] == ["--selftest"]:
         good = run(0)
         open(d + "/r.md", "w").write('`a.md:2` "a fabricated quotation that is absent"\n')
         bad = run(0)
+        open(d + "/r.md", "w").write('the header said "none" while the log said "the real quoted sentence here"\n')
+        paired = subprocess.run([sys.executable, __file__, d + "/r.md", d + "/skills/a.md"], capture_output=True, text=True).stdout
+    assert "1 ok, 0 fail" in paired, paired
     assert "1 ok, 0 fail" in good, good
     assert "0 ok, 1 fail" in bad and "SKILL a.md:2" in bad, bad
     print("qcheck selftest ok"); sys.exit(0)
 rep, records = sys.argv[1], sys.argv[2:]
 rec_text = norm(" ".join(open(r, errors="replace").read() for r in records))
 CITE = re.compile(r"`?([\w./-]+\.(?:md|py|sh|json|js|css|swift)):(\d+)(?:-(\d+))?`?")
-QUOTE = re.compile(r'"([^"\n]{8,}?)"|“([^”\n]{8,}?)”')
+QUOTE = re.compile(r'"([^"\n]*)"|“([^”\n]*)”')  # pair marks in order; a short quote's closer never opens the next
 cache = {}
 def lines(p):
     if p not in cache:
@@ -32,7 +35,8 @@ text = open(rep, errors="replace").read()
 for ln in text.split("\n"):
     cites = [(m.end(), m.group(1), int(m.group(2)), int(m.group(3) or m.group(2))) for m in CITE.finditer(ln)]
     for q in QUOTE.finditer(ln):
-        quote = q.group(1) or q.group(2)
+        quote = q.group(1) if q.group(1) is not None else q.group(2)
+        if len(quote) < 8: continue
         prev = [c for c in cites if c[0] <= q.start() and q.start() - c[0] <= 25]
         if prev:
             _, p, a, b = prev[-1]
