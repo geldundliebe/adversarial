@@ -22,6 +22,7 @@ REPO=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC=$REPO/skills/adversarial
 DEST=$HOME/.claude/skills/adversarial
 VAR=DEEPSEEK_API_KEY
+KEYCHAIN_SERVICE=deepseek-api-key   # must match critique.py
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -160,67 +161,99 @@ if not d.get("is_available"):
           file=sys.stderr)
 PYEOF
 
-# ---------------------------------------------------------------- 5. The shell profile
+# ---------------------------------------------------------------- 5. Where the key lives
 step "5. Making the key available to every terminal"
-case ${SHELL##*/} in
-    zsh)  PROFILE=$HOME/.zshrc  ;;
-    bash) PROFILE=$HOME/.bashrc ;;
-    *)    PROFILE=""            ;;
-esac
-
-if [ -z "$PROFILE" ]; then
-    warn "unrecognised shell (${SHELL:-unset}), so this step cannot pick a file for you."
-    say  "  Add this line to whatever your shell reads on startup:"
-    say  ""
-    say  "    export $VAR=\"<your key>\""
-    say  ""
-    SKIP_PROFILE=1
-else
-    say "Right now your key exists only in this one terminal window. Close it and it is gone,"
-    say "and the shell Claude Code starts from would never see it."
+STORED=""
+if [ "$(uname -s)" = Darwin ] && command -v security >/dev/null 2>&1; then
+    say "On macOS the key goes in your login Keychain, under the service $KEYCHAIN_SERVICE, where"
+    say "critique.py looks for it. No startup file then holds it as readable text."
     say ""
-    say "$PROFILE is the startup file your shell reads every time it opens a new session. A line"
-    say "added there runs automatically in every future terminal, which is what makes the key"
-    say "persist. It is your file; this installer changes nothing else in it."
-    say ""
-    say "The cost, stated plainly: the key is stored as readable text. Anyone who can read your"
-    say "home directory, or any program running as you, can read it."
-    say ""
-    say "  export $VAR=\"...$(printf '%s' "$KEY" | tail -c 4)\"      -> $PROFILE"
-    say ""
-    if ask "Add that line?"; then SKIP_PROFILE=0; else SKIP_PROFILE=1; fi
+    if ask "Store it in the Keychain?"; then
+        # Fed to security's stdin, never its argv: a command line is visible to every process through ps.
+        printf 'add-generic-password -U -s %s -a %s -w "%s"\n' "$KEYCHAIN_SERVICE" "$USER" "$KEY" \
+            | security -i >/dev/null 2>&1
+        if [ "$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)" = "$KEY" ]; then
+            say "  stored in the Keychain and read back"
+            STORED=keychain
+            SKIP_PROFILE=0
+        else
+            warn "the Keychain did not take the key, so it goes to your shell profile instead."
+        fi
+    fi
 fi
 
-if [ "${SKIP_PROFILE:-1}" = "0" ]; then
-    [ -f "$PROFILE" ] || : > "$PROFILE"
-    if grep -q "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$PROFILE" 2>/dev/null; then
-        # Appending a second export is the quiet failure when someone rotates a key: both lines
-        # are read, the last wins, and the file disagrees with itself.
-        say ""
-        say "  $PROFILE already exports $VAR."
-        if ask "  Replace that line with this key?"; then
-            cp "$PROFILE" "$PROFILE.adversarial-backup"
-            # No shell-metacharacter risk: the key is written by the here-doc, not by sed.
-            grep -v "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$PROFILE.adversarial-backup" \
-                > "$PROFILE"
-            printf 'export %s="%s"\n' "$VAR" "$KEY" >> "$PROFILE"
-            say "  replaced. Previous file kept at $PROFILE.adversarial-backup"
-        else
-            say "  left alone. The existing line still decides which key is used."
+if [ "$STORED" = keychain ]; then
+    # critique.py reads the environment before the Keychain, so a stale export would win.
+    for P in "$HOME/.zshrc" "$HOME/.bashrc"; do
+        grep -q "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$P" 2>/dev/null || continue
+        warn "$P still exports $VAR, and that line wins over the Keychain."
+        if ask "  Remove it? A backup is kept."; then
+            cp "$P" "$P.adversarial-backup"
+            grep -v "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$P.adversarial-backup" > "$P"
+            say "  removed. Previous file kept at $P.adversarial-backup"
         fi
+    done
+else
+    case ${SHELL##*/} in
+        zsh)  PROFILE=$HOME/.zshrc  ;;
+        bash) PROFILE=$HOME/.bashrc ;;
+        *)    PROFILE=""            ;;
+    esac
+
+    if [ -z "$PROFILE" ]; then
+        warn "unrecognised shell (${SHELL:-unset}), so this step cannot pick a file for you."
+        say  "  Add this line to whatever your shell reads on startup:"
+        say  ""
+        say  "    export $VAR=\"<your key>\""
+        say  ""
+        SKIP_PROFILE=1
     else
-        printf '\n# Added by the adversarial skill installer\nexport %s="%s"\n' "$VAR" "$KEY" \
-            >> "$PROFILE"
-        say "  added to $PROFILE"
+        say "Right now your key exists only in this one terminal window. Close it and it is gone,"
+        say "and the shell Claude Code starts from would never see it."
+        say ""
+        say "$PROFILE is the startup file your shell reads every time it opens a new session. A line"
+        say "added there runs automatically in every future terminal, which is what makes the key"
+        say "persist. It is your file; this installer changes nothing else in it."
+        say ""
+        say "The cost, stated plainly: the key is stored as readable text. Anyone who can read your"
+        say "home directory, or any program running as you, can read it."
+        say ""
+        say "  export $VAR=\"...$(printf '%s' "$KEY" | tail -c 4)\"      -> $PROFILE"
+        say ""
+        if ask "Add that line?"; then SKIP_PROFILE=0; else SKIP_PROFILE=1; fi
     fi
 
-    # Detecting the right profile is a guess; confirming it is not. A key written to a file the
-    # shell never reads produces the one symptom nobody can diagnose: set, but reported missing.
-    if [ -n "$PROFILE" ] && "$SHELL" -ic "[ -n \"\${$VAR-}\" ]" >/dev/null 2>&1; then
-        say "  confirmed: a new ${SHELL##*/} session can see \$$VAR"
-    else
-        warn "wrote the line, but a fresh shell still does not see \$$VAR."
-        warn "Check that $PROFILE is the file your shell actually reads on startup."
+    if [ "${SKIP_PROFILE:-1}" = "0" ]; then
+        [ -f "$PROFILE" ] || : > "$PROFILE"
+        if grep -q "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$PROFILE" 2>/dev/null; then
+            # Appending a second export is the quiet failure when someone rotates a key: both lines
+            # are read, the last wins, and the file disagrees with itself.
+            say ""
+            say "  $PROFILE already exports $VAR."
+            if ask "  Replace that line with this key?"; then
+                cp "$PROFILE" "$PROFILE.adversarial-backup"
+                # No shell-metacharacter risk: the key is written by the here-doc, not by sed.
+                grep -v "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$PROFILE.adversarial-backup" \
+                    > "$PROFILE"
+                printf 'export %s="%s"\n' "$VAR" "$KEY" >> "$PROFILE"
+                say "  replaced. Previous file kept at $PROFILE.adversarial-backup"
+            else
+                say "  left alone. The existing line still decides which key is used."
+            fi
+        else
+            printf '\n# Added by the adversarial skill installer\nexport %s="%s"\n' "$VAR" "$KEY" \
+                >> "$PROFILE"
+            say "  added to $PROFILE"
+        fi
+
+        # Detecting the right profile is a guess; confirming it is not. A key written to a file the
+        # shell never reads produces the one symptom nobody can diagnose: set, but reported missing.
+        if [ -n "$PROFILE" ] && "$SHELL" -ic "[ -n \"\${$VAR-}\" ]" >/dev/null 2>&1; then
+            say "  confirmed: a new ${SHELL##*/} session can see \$$VAR"
+        else
+            warn "wrote the line, but a fresh shell still does not see \$$VAR."
+            warn "Check that $PROFILE is the file your shell actually reads on startup."
+        fi
     fi
 fi
 

@@ -6,6 +6,7 @@ stops at "no key entered" after the install step. That means it asserts on outpu
 exit code, which is always the key prompt's failure.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -95,6 +96,44 @@ with tempfile.TemporaryDirectory() as d:
     out = r.stdout + r.stderr
     check("an edited file is refused without git", "no full git history" in out, out[-200:])
     check("...and the file is untouched", (dest / "critique.py").read_text().endswith("# edited in place\n"))
+
+print("\nThe installer and the skill name the same Keychain service")
+svc = re.search(r'^KEYCHAIN_SERVICE=(\S+)', (ROOT / "install.sh").read_text(), re.M)
+check("install.sh's KEYCHAIN_SERVICE matches critique.py's",
+      bool(svc) and f'KEYCHAIN_SERVICE = "{svc.group(1)}"' in (SRC / "critique.py").read_text())
+
+print("\nmacOS - the key goes to the Keychain through security's stdin, and a profile export is removed")
+if sys.platform == "darwin" and shutil.which("script"):
+    with tempfile.TemporaryDirectory() as d:
+        home = Path(d) / "home"; home.mkdir(); fake = Path(d) / "bin"; fake.mkdir()
+        log, store = Path(d) / "security.log", Path(d) / "security.store"
+        # A fake security: never the real Keychain. It records argv and the -i script it is fed.
+        (fake / "security").write_text(
+            '#!/bin/sh\necho "argv: $*" >> "$FAKE_SEC_LOG"\n'
+            'case "$1" in\n -i) tee -a "$FAKE_SEC_LOG" | sed -n \'s/.* -w "\\(.*\\)"$/\\1/p\' | tr -d "\\n" > "$FAKE_SEC_STORE";;\n'
+            ' find-generic-password) cat "$FAKE_SEC_STORE";;\nesac\n')
+        # A fake python3 for the two network calls only (the key check reads stdin, the smoke test runs critique.py).
+        (fake / "python3").write_text(
+            f'#!/bin/sh\nif [ "$1" = "-" ]; then cat >/dev/null; echo "  key accepted. Balance: 1 USD"; exit 0; fi\n'
+            f'case "$1" in *critique.py) exit 0;; esac\nexec {sys.executable} "$@"\n')
+        for f in fake.iterdir(): f.chmod(0o755)
+        key = "sk-0123456789abcdef"
+        (home / ".zshrc").write_text(f'alias ll="ls -l"\nexport DEEPSEEK_API_KEY="sk-old"\n')
+        env = {**os.environ, "HOME": str(home), "SHELL": "/bin/zsh", "PATH": f"{fake}:{os.environ['PATH']}",
+               "DEEPSEEK_API_KEY": key, "FAKE_SEC_LOG": str(log), "FAKE_SEC_STORE": str(store)}
+        r = subprocess.run(["script", "-q", "/dev/null", "sh", str(ROOT / "install.sh")], env=env,
+                           input="y\n" * 12, capture_output=True, text=True, timeout=90)
+        out = r.stdout + r.stderr
+        sec = log.read_text() if log.exists() else ""
+        check("the key is stored in the Keychain and read back", "stored in the Keychain" in out, out[-300:])
+        check("...under critique.py's service", "-s deepseek-api-key" in sec, sec[-200:])
+        check("...never on security's argv", all(key not in l for l in sec.splitlines() if l.startswith("argv:")), sec)
+        check("the profile export that would win over it is removed",
+              "DEEPSEEK_API_KEY" not in (home / ".zshrc").read_text() and "alias ll" in (home / ".zshrc").read_text())
+        check("...with a backup kept", (home / ".zshrc.adversarial-backup").is_file())
+        check("no 'not persisted' reminder", "not persisted" not in out, out[-300:])
+else:
+    print("  SKIP  not macOS or no script(1)")
 
 print()
 if failures:
