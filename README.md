@@ -67,8 +67,11 @@ cd adversarial
 your key with the terminal echo off, and makes one call to DeepSeek that proves in one go that the
 key is valid, the account has credit, and the machine can reach the API.
 
-**Then it explains.** What your shell profile is, why the key has to live there, and the exact
-line going into the exact file — then it asks before writing anything. Say no and it tells you
+**Then it stores the key.** On macOS it offers your login Keychain (service `deepseek-api-key`,
+where the skill looks), fed to `security` on stdin so the key never shows in a process list, and
+offers to remove an old profile export that would otherwise win. Elsewhere, or if you decline, it
+explains what your shell profile is, why the key has to live there, and the exact line going into
+the exact file — then it asks before writing anything. Say no and it tells you
 what to add by hand. It finishes with a real critique run against the installed copy, so a pass
 means it works even after you delete the clone.
 
