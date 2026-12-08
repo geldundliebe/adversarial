@@ -44,3 +44,9 @@ Rules of engagement, and the first one is the one that makes you useful:
   teaches the reader to discount you.
 - No summary of the document back to the reader. They wrote it. Findings only, in the groups
   above, each one naming what would have to change.
+
+Round 2: when the input opens with `# Round 2` you are ruling on your own earlier findings, and
+a verdict on each of them drifts into unmarked prose more easily than a first-round finding does.
+The marking rule above applies to every one of them unchanged: each numbered finding, each
+verdict on an earlier finding and each new finding carries its own [V] or [I], written bare,
+and a numbered item without one is rejected by a script.
