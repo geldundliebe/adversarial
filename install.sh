@@ -170,9 +170,11 @@ if [ "$(uname -s)" = Darwin ] && command -v security >/dev/null 2>&1; then
     say ""
     if ask "Store it in the Keychain?"; then
         # Fed to security's stdin, never its argv: a command line is visible to every process through ps.
-        printf 'add-generic-password -U -s %s -a %s -w "%s"\n' "$KEYCHAIN_SERVICE" "$USER" "$KEY" \
-            | security -i >/dev/null 2>&1
-        if [ "$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)" = "$KEY" ]; then
+        ACCOUNT=${USER:-$(id -un)}
+        # || true: a locked or refused Keychain must reach the fallback below, not end the script under set -e.
+        printf 'add-generic-password -U -s %s -a %s -w "%s"\n' "$KEYCHAIN_SERVICE" "$ACCOUNT" "$KEY" \
+            | security -i >/dev/null 2>&1 || true
+        if [ "$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$ACCOUNT" -w 2>/dev/null || true)" = "$KEY" ]; then
             say "  stored in the Keychain and read back"
             STORED=keychain
             SKIP_PROFILE=0
@@ -184,12 +186,14 @@ fi
 
 if [ "$STORED" = keychain ]; then
     # critique.py reads the environment before the Keychain, so a stale export would win.
-    for P in "$HOME/.zshrc" "$HOME/.bashrc"; do
+    for P in "$HOME/.zshrc" "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.bashrc" "$HOME/.bash_profile"; do
         grep -q "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$P" 2>/dev/null || continue
         warn "$P still exports $VAR, and that line wins over the Keychain."
         if ask "  Remove it? A backup is kept."; then
             cp "$P" "$P.adversarial-backup"
-            grep -v "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$P.adversarial-backup" > "$P"
+            # grep -v exits 1 when no line survives; under set -e that would end the script mid-edit.
+            grep -v -e "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" -e "^# Added by the adversarial skill installer" \
+                "$P.adversarial-backup" > "$P" || true
             say "  removed. Previous file kept at $P.adversarial-backup"
         fi
     done
@@ -234,7 +238,7 @@ else
                 cp "$PROFILE" "$PROFILE.adversarial-backup"
                 # No shell-metacharacter risk: the key is written by the here-doc, not by sed.
                 grep -v "^[[:space:]]*export[[:space:]]\{1,\}$VAR=" "$PROFILE.adversarial-backup" \
-                    > "$PROFILE"
+                    > "$PROFILE" || true
                 printf 'export %s="%s"\n' "$VAR" "$KEY" >> "$PROFILE"
                 say "  replaced. Previous file kept at $PROFILE.adversarial-backup"
             else

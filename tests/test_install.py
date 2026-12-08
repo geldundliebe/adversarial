@@ -32,6 +32,34 @@ def install(home, *args):
     return r.stdout + r.stderr
 
 
+def run_tty(env, key, timeout=90):
+    """install.sh on a real pseudo-terminal, answering each prompt as it appears: the key at the hidden
+    prompt, yes to every [Y/n]. Typed-ahead input is not enough, because stty -echo discards it."""
+    import pty, select, time
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve("/bin/sh", ["sh", str(ROOT / "install.sh")], env)
+    out, seen, end = b"", 0, time.time() + timeout
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 1)
+        if not r:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        tail = out[seen:]
+        if b"press Enter: " in tail:
+            os.write(fd, key.encode() + b"\n"); seen = len(out)
+        elif b"[Y/n] " in tail:
+            os.write(fd, b"y\n"); seen = len(out)
+    os.waitpid(pid, 0)
+    return out.decode(errors="replace")
+
+
 def seeded(d, edit=None, extra=None):
     home = Path(d)
     dest = home / ".claude" / "skills" / "adversarial"
@@ -103,13 +131,14 @@ check("install.sh's KEYCHAIN_SERVICE matches critique.py's",
       bool(svc) and f'KEYCHAIN_SERVICE = "{svc.group(1)}"' in (SRC / "critique.py").read_text())
 
 print("\nmacOS - the key goes to the Keychain through security's stdin, and a profile export is removed")
-if sys.platform == "darwin" and shutil.which("script"):
+if sys.platform == "darwin":
     with tempfile.TemporaryDirectory() as d:
         home = Path(d) / "home"; home.mkdir(); fake = Path(d) / "bin"; fake.mkdir()
         log, store = Path(d) / "security.log", Path(d) / "security.store"
         # A fake security: never the real Keychain. It records argv and the -i script it is fed.
         (fake / "security").write_text(
             '#!/bin/sh\necho "argv: $*" >> "$FAKE_SEC_LOG"\n'
+            '[ -n "$FAKE_SEC_FAIL" ] && exit 1\n'
             'case "$1" in\n -i) tee -a "$FAKE_SEC_LOG" | sed -n \'s/.* -w "\\(.*\\)"$/\\1/p\' | tr -d "\\n" > "$FAKE_SEC_STORE";;\n'
             ' find-generic-password) cat "$FAKE_SEC_STORE";;\nesac\n')
         # A fake python3 for the two network calls only (the key check reads stdin, the smoke test runs critique.py).
@@ -120,20 +149,32 @@ if sys.platform == "darwin" and shutil.which("script"):
         key = "sk-0123456789abcdef"
         (home / ".zshrc").write_text(f'alias ll="ls -l"\nexport DEEPSEEK_API_KEY="sk-old"\n')
         env = {**os.environ, "HOME": str(home), "SHELL": "/bin/zsh", "PATH": f"{fake}:{os.environ['PATH']}",
-               "DEEPSEEK_API_KEY": key, "FAKE_SEC_LOG": str(log), "FAKE_SEC_STORE": str(store)}
-        r = subprocess.run(["script", "-q", "/dev/null", "sh", str(ROOT / "install.sh")], env=env,
-                           input="y\n" * 12, capture_output=True, text=True, timeout=90)
-        out = r.stdout + r.stderr
+               "FAKE_SEC_LOG": str(log), "FAKE_SEC_STORE": str(store)}
+        env.pop("DEEPSEEK_API_KEY", None)  # the key arrives at the hidden prompt, as a user pastes it
+        out = run_tty(env, key)
         sec = log.read_text() if log.exists() else ""
         check("the key is stored in the Keychain and read back", "stored in the Keychain" in out, out[-300:])
         check("...under critique.py's service", "-s deepseek-api-key" in sec, sec[-200:])
+        check("...and it is the pasted key, exactly", store.exists() and store.read_text() == key,
+              store.read_text() if store.exists() else "no store")
         check("...never on security's argv", all(key not in l for l in sec.splitlines() if l.startswith("argv:")), sec)
         check("the profile export that would win over it is removed",
               "DEEPSEEK_API_KEY" not in (home / ".zshrc").read_text() and "alias ll" in (home / ".zshrc").read_text())
         check("...with a backup kept", (home / ".zshrc.adversarial-backup").is_file())
         check("no 'not persisted' reminder", "not persisted" not in out, out[-300:])
+        # The reviewer's two set -e aborts (close review 2026-12-08): a refused store and a profile left empty.
+        def rerun(zshrc, **extra):
+            (home / ".zshrc").write_text(zshrc)
+            for f in (log, store): f.unlink(missing_ok=True)
+            return run_tty({**env, **extra}, key)
+        out = rerun('export DEEPSEEK_API_KEY="sk-old"\n')
+        check("a profile holding only the export is emptied and the install finishes",
+              (home / ".zshrc").read_text() == "" and "Restart Claude Code" in out, out[-300:])
+        out = rerun("", FAKE_SEC_FAIL="1")
+        check("a refused Keychain store falls back to the profile",
+              "goes to your shell profile instead" in out and key in (home / ".zshrc").read_text(), out[-300:])
 else:
-    print("  SKIP  not macOS or no script(1)")
+    print("  SKIP  not macOS")
 
 print()
 if failures:
