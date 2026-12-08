@@ -56,8 +56,8 @@ A plan in `~/.claude/plans/` goes in as the brief. A plan (the brief or a `--sou
 
 Add `--require-marking` to refuse a reply in which any numbered finding carries no `[V]`/`[I]`
 of its own. Worth using
-whenever the findings will be acted on rather than read: it withholds the sidecar, so an unmarked
-critique cannot reach round two without someone looking at it.
+whenever the findings will be acted on rather than read: it exits 5 and writes the sidecar flagged
+`[unmarked]`, so round two sees every claim as inferred.
 
 A run takes one to two minutes — 83s end-to-end with a 400-line file pasted. `--deep` reasons
 harder — about five and a half minutes and five
@@ -100,11 +100,10 @@ A successful run writes `<out>.findings` beside the transcript, holding the find
 round-one `--out` path and the sidecar is found automatically; if it is missing, round one did not
 succeed, and the script refuses rather than guessing.
 
-A round one that came back unmarked (warning printed, or exit 5 under `--require-marking`) has no
-sidecar — and if a round two is coming, that absence surfaces at the worst moment: after the
-revision is written, when the context that could judge the findings is gone (it did, twice,
-2026-10-01). Settle it immediately, while the transcript is fresh: re-run round one to a new `--out` path, or extract
-the findings section into `<out>.findings` by hand and treat every claim in it as inferred.
+A round one that came back unmarked (warning printed, or exit 5 under `--require-marking`) writes its
+sidecar flagged `[unmarked]`; `--round2` and `--rebind` accept it, and every claim in it counts as
+inferred. Settle it while the transcript is fresh: re-run round one to a new `--out` path if the
+findings must be verified.
 
 ## Research mode
 
@@ -151,8 +150,7 @@ the two, and the defence is the reading discipline below.
 What the code can do, and now does, is check that the reply followed the protocol that discipline
 depends on. A reply with any numbered finding lacking its own `[V]`/`[I]` prints a warning and carries an
 `[unmarked]` notice in its own transcript, so a reader who finds the file later still sees it.
-`--require-marking` turns that into exit 5 and withholds the findings sidecar, so an unmarked
-critique cannot be fed to `--round2` without someone looking at it first. Short answers to short
+`--require-marking` turns that into exit 5, and the findings sidecar is written flagged `[unmarked]`. Short answers to short
 briefs are often legitimately unmarked, which is why it warns by default rather than failing.
 
 | exit | meaning |
@@ -164,8 +162,8 @@ briefs are often legitimately unmarked, which is why it warns by default rather 
 | 5 | `--require-marking` was given and some numbered finding carries no `[V]`/`[I]` of its own |
 
 A run that fails on the API (exit 3, or 4 before promotion) never writes `--out`; its partial
-transcript is left at `<out>.incomplete`. Exit 5, and an exit 4 from the sidecar write, leave
-`--out` written with no sidecar.
+transcript is left at `<out>.incomplete`. Exit 5 leaves `--out` and a flagged sidecar; an exit 4
+from the sidecar write leaves `--out` with no sidecar.
 
 Set `CRITIQUE_LIVE_LOG=/path/to/log` to watch a run with `tail -f`. It is off by default because
 everything `--source` pastes would be written there.
