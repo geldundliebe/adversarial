@@ -24,6 +24,7 @@ Exit codes:  0 = a critique was produced      2 = usage or credential error
 """
 import argparse
 import contextlib
+import getpass
 import hashlib
 import json
 import os
@@ -145,6 +146,28 @@ def is_marked(content):
 def findings_path(out_path):
     """Where a run records its findings verbatim, for round 2 to read back."""
     return Path(str(out_path) + ".findings")
+
+
+# The line a sidecar carries when some numbered finding had no mark of its own. It holds neither
+# marking token, so it cannot make an unmarked sidecar look marked to a reader that greps for one.
+UNMARKED_FLAG = ("[unmarked] a numbered finding above carries no mark of its own; treat every "
+                 "claim in this file as inferred")
+
+
+def scrub_identity(text):
+    """Replace the owner's home path with ~ and the login name with <user> before text leaves the
+    machine. Both come from the running environment ($HOME, getpass), never a literal. A name under
+    three characters is left alone: as a word it would mangle ordinary prose."""
+    home = os.environ.get("HOME", "").rstrip("/")
+    if len(home) > 1:
+        text = text.replace(home, "~")
+    try:
+        name = getpass.getuser()
+    except Exception:
+        name = ""
+    if len(name) >= 3:
+        text = re.sub(rf"\b{re.escape(name)}\b", "<user>", text)
+    return text
 
 
 # The transcript's [reasoning]/[findings] markers are for a human reading the file. Round 2 must
@@ -427,7 +450,9 @@ def rebind(round2_out, plan_path):
         die(f"--rebind: {sc} has no 'round: 2' line; only a --round2 run can be rebound")
     bind_re = re.compile(r"^(brief|source)-sha256: ([0-9a-f]{64})$")
     body = [l for l in lines if not bind_re.match(l.strip()) and l.strip() != "round: 2"]
-    if not is_marked("\n".join(body)):
+    # A sidecar flagged UNMARKED_FLAG was written on purpose (exit 5 or an unmarked reply): the
+    # flag stays in the rebound file, so the gap is visible to whoever reads it.
+    if UNMARKED_FLAG not in [l.strip() for l in lines] and not is_marked("\n".join(body)):
         die(f"--rebind: {sc} carries no [V]/[I] marking on every finding; refusing")
     old = next((m.group(2) for m in map(bind_re.match, map(str.strip, lines))
                 if m and m.group(1) == "brief"), "")
@@ -534,7 +559,7 @@ def main():
           + (", research mode" if args.mode == "research" else ""))
     try:
         content, reasoning_chars, usage, partial = stream(
-            key, system, user, out, args.timeout, effort)
+            key, system, scrub_identity(user), out, args.timeout, effort)
     except CredentialError as e:
         die(f"the API rejected the key: {e}\n"
             f"  Check DEEPSEEK_API_KEY, or the {KEYCHAIN_SERVICE!r} Keychain entry.")
@@ -611,36 +636,44 @@ def main():
     except OSError:
         pass                           # a stray temp is untidy, not a failure worth an exit code
 
+    def write_sidecar():
+        # The findings, exactly as received, for --round2 to read back without parsing anything.
+        # This is past the rename, so --out already holds the critique. Say so - a reader who is told
+        # only "it failed" would re-run a critique they have already paid for and already have.
+        # Then one sha line per input this run reviewed, so a gate can tell WHICH plan the
+        # critique backs. A source edited mid-run is left out: the critic saw the
+        # launch copy, so binding the new text would vouch for words it never read. The brief too.
+        # An unmarked reply carries UNMARKED_FLAG, so --rebind accepts it with the flag visible.
+        try:
+            binds = ["round: 2"] if args.round2 else []
+            for s, h in src_hashes.items():
+                if plan_sha256(Path(s).read_text()) == h:
+                    kind = "brief" if s == args.brief else "source"
+                    binds.append(f"{kind}-sha256: {h}")
+            flag = "" if marked else UNMARKED_FLAG + "\n\n"
+            findings_path(out).write_text(
+                content.rstrip("\n") + "\n\n" + flag + "\n".join(binds) + "\n")
+        except (OSError, UnicodeDecodeError) as e:
+            die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"
+                f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the findings out "
+                f"of {out} by hand.", code=4)
+
     if not marked:
         n = backticked(content)
         why = f" {n} markings were inside backticks, which do not count." if n else ""
         print("critique: WARNING - a numbered finding carries no [V]/[I] of its own. "
               f"Treat every factual claim in it as inferred.{why}", file=sys.stderr)
         if args.require_marking:
+            write_sidecar()
             die(f"a numbered finding carries no [V]/[I] of its own, and --require-marking was "
-                f"given.{why} The critique is in {out}; no findings sidecar was written, so it "
-                f"cannot be fed to --round2 unexamined.", code=5)
+                f"given.{why} The critique is in {out}; its findings sidecar "
+                f"{findings_path(out)} was written flagged [unmarked], so --rebind and --round2 "
+                f"can use it, with every claim treated as inferred.", code=5)
 
     if args.worker:
         print(f"critique: worker reply written to {out}")
         return
-    # The findings, exactly as received, for --round2 to read back without parsing anything.
-    # This is past the rename, so --out already holds the critique. Say so - a reader who is told
-    # only "it failed" would re-run a critique they have already paid for and already have.
-    # Then one sha line per input this run reviewed, so a gate can tell WHICH plan the
-    # critique backs. A source edited mid-run is left out: the critic saw the
-    # launch copy, so binding the new text would vouch for words it never read. The brief too.
-    try:
-        binds = ["round: 2"] if args.round2 else []
-        for s, h in src_hashes.items():
-            if plan_sha256(Path(s).read_text()) == h:
-                kind = "brief" if s == args.brief else "source"
-                binds.append(f"{kind}-sha256: {h}")
-        findings_path(out).write_text(content.rstrip("\n") + "\n\n" + "\n".join(binds) + "\n")
-    except (OSError, UnicodeDecodeError) as e:
-        die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"
-            f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the findings out "
-            f"of {out} by hand.", code=4)
+    write_sidecar()
     print(f"critique: findings written to {out}")
 
 
