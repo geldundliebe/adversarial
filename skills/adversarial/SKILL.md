@@ -89,6 +89,8 @@ The brief decides the quality of the result far more than the model does.
 4. **Name the threat model and invite attack on it.** The framing is usually what is wrong.
 5. **One subject per brief.** Focused briefs beat one large brief; a 30k-token brief produced
    weaker findings than four small ones did.
+6. **A first round attacks the route, not the rulebook.** Send how the plan reaches its aim; leave
+   skill and rule text out, so the critic judges the approach rather than compliance (owner, new-method R3).
 
 ### Two rounds, then stop
 
