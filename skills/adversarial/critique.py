@@ -230,8 +230,11 @@ def build_input(brief_path, sources, round2_path):
             p.suffix.lstrip("."), "")
         raw = p.read_bytes()
         hashes[s] = plan_sha256(raw.decode())
-        parts.append(f"\n---\n\n### SOURCE, pasted verbatim: `{p}`\n\n```{lang}\n"
-                     f"{raw.decode()}\n```\n")
+        text = raw.decode()
+        plan = lang == "markdown" and PLAN_DECL.search(text)  # a plan sent as a source hides its deferred sections too
+        body, how = (strip_deferred(text), "its deferred sections left out") if plan else (text, "verbatim")
+        parts.append(f"\n---\n\n### SOURCE, pasted {how}: `{p}`\n\n```{lang}\n"
+                     f"{body}\n```\n")
     text = "\n".join(parts)
     size = len(text.encode("utf-8"))
     if size > MAX_INPUT_BYTES:
