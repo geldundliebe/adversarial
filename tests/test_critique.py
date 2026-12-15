@@ -277,8 +277,8 @@ def test_unmarked_reply_is_visible_and_gateable():
         out2 = d / "r2.md"
         rc = run_main([str(brief), "--out", str(out2), "--require-marking"], unmarked)
         check("--require-marking exits 5", rc == 5, f"got {rc}")
-        check("...and writes no sidecar, so round 2 cannot use it",
-              not c.findings_path(out2).is_file())
+        check("...and still writes the sidecar, so --rebind and round 2 can use it",
+              c.findings_path(out2).is_file())
         check("...but keeps the critique for a human to read", "It is fine." in out2.read_text())
 
         out3 = d / "r3.md"
