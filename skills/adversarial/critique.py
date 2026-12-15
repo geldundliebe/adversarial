@@ -221,7 +221,7 @@ def build_input(brief_path, sources, round2_path):
             "## YOUR EARLIER FINDINGS\n\n" + prev + "\n\n---\n")
     braw = Path(brief_path).read_bytes()
     hashes[brief_path] = plan_sha256(braw.decode())
-    parts.append(braw.decode())
+    parts.append(strip_deferred(braw.decode()))
     for s in sources:
         p = Path(s)
         if not p.is_file():
@@ -230,8 +230,10 @@ def build_input(brief_path, sources, round2_path):
             p.suffix.lstrip("."), "")
         raw = p.read_bytes()
         hashes[s] = plan_sha256(raw.decode())
-        parts.append(f"\n---\n\n### SOURCE, pasted verbatim: `{p}`\n\n```{lang}\n"
-                     f"{raw.decode()}\n```\n")
+        body = strip_deferred(raw.decode()) if lang == "markdown" else raw.decode()
+        how = "verbatim" if body == raw.decode() else "verbatim, its deferred sections left out"
+        parts.append(f"\n---\n\n### SOURCE, pasted {how}: `{p}`\n\n```{lang}\n"
+                     f"{body}\n```\n")
     text = "\n".join(parts)
     size = len(text.encode("utf-8"))
     if size > MAX_INPUT_BYTES:
@@ -678,6 +680,28 @@ def main():
 # The pre-flight pass marker a plan checker appends as a plan's last line.
 PREFLIGHT_LINE = re.compile(r"^<!--\s*preflight:.*-->$")
 VOLATILE_SECTIONS = {"context", "blindspots", "carried knowledge"}
+# Deferred work the critic must not review: a plan's later items are not its route (CSR-23).
+DEFERRED_HEADING = re.compile(r"^(?:not in this plan|later(?: work)?|out of scope|deferred|next plans?)\b")
+
+
+def kept_lines(text, drop):
+    """text's lines outside every level-1/2 section whose lowercased heading drop() accepts;
+    any level-1/2 heading ends the previous section, and a heading inside a code fence is content."""
+    out, skip, fence = [], False, False
+    for l in text.splitlines():
+        if l.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and re.match(r"#{1,2} ", l):
+            skip = drop(l.lstrip("#").strip().lower())
+        if not skip:
+            out.append(l)
+    return out
+
+
+def strip_deferred(text):
+    """A markdown plan without its deferred sections (DEFERRED_HEADING), as the critic is sent it.
+    The gate binding still hashes the whole text."""
+    return "\n".join(kept_lines(text, lambda h: bool(DEFERRED_HEADING.match(h))))
 
 
 def plan_sha256(text):
@@ -685,16 +709,9 @@ def plan_sha256(text):
     marker line dropped, blank ends trimmed. The plan file usually reaches this script as a
     --source before pre-flight passes, while ExitPlanMode carries the file's text with the marker,
     so both sides normalise here, in one function the gate imports."""
-    lines, skip, fence = [], False, False
-    for l in text.splitlines():
-        if PREFLIGHT_LINE.match(l.strip()):
-            continue
-        if l.lstrip().startswith(("```", "~~~")):
-            fence = not fence   # a heading quoted inside a code fence is content, not a section
-        elif not fence and re.match(r"#{1,2} ", l):   # volatile sections: folding a critique's findings into them must not void it
-            skip = l.lstrip("#").strip().lower() in VOLATILE_SECTIONS   # any level-1/2 heading ends the previous section
-        if not skip:
-            lines.append(l.rstrip())
+    # volatile sections: folding a critique's findings into them must not void it
+    lines = [l.rstrip() for l in kept_lines(text, VOLATILE_SECTIONS.__contains__)
+             if not PREFLIGHT_LINE.match(l.strip())]
     return hashlib.sha256("\n".join(lines).strip().encode("utf-8")).hexdigest()
 
 
