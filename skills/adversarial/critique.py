@@ -438,16 +438,14 @@ def stream(key, system, user, out_path, timeout, effort):
     return "".join(content), reasoning_chars, usage, partial
 
 
-def rebind(round2_out, plan_path):
-    """No-LLM rebind (R29): bind a marked round-2 sidecar to PLAN's current text, so a plan edited
-    after round 2 passes the gate without a third round. Writes a new sidecar beside the round-2
-    one and logs it. Repeatable."""
-    sc = findings_path(round2_out)
+def rebind(round_out, plan_path):
+    """No-LLM rebind (R29): bind a marked sidecar from any round to PLAN's current text, so a plan
+    edited to answer its findings passes the gate without another round; one marked round binds
+    (CSR-280). Writes a new sidecar beside the old one and logs it. Repeatable."""
+    sc = findings_path(round_out)
     if not sc.is_file():
         die(f"--rebind: {sc} does not exist")
     lines = sc.read_text().splitlines()
-    if "round: 2" not in [l.strip() for l in lines]:
-        die(f"--rebind: {sc} has no 'round: 2' line; only a --round2 run can be rebound")
     bind_re = re.compile(r"^(brief|source)-sha256: ([0-9a-f]{64})$")
     body = [l for l in lines if not bind_re.match(l.strip()) and l.strip() != "round: 2"]
     # A sidecar flagged UNMARKED_FLAG was written on purpose (exit 5 or an unmarked reply): the
@@ -460,13 +458,13 @@ def rebind(round2_out, plan_path):
         new = plan_sha256(Path(plan_path).read_text())
     except (OSError, UnicodeDecodeError) as e:
         die(f"--rebind: cannot read plan {plan_path}: {e}")
-    dest = Path(f"{round2_out}.rebind-{new[:12]}.findings")
+    dest = Path(f"{round_out}.rebind-{new[:12]}.findings")
     dest.write_text("\n".join(body).rstrip("\n") + f"\n\nbrief-sha256: {new}\n"
-                    f"rebind-of: {round2_out}\nrebound-from-sha256: {old}\n")
+                    f"rebind-of: {round_out}\nrebound-from-sha256: {old}\n")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
         from gate_log import log
-        log("critique-rebind", "allow", f"rebound {round2_out} to {new[:12]} ({plan_path})", "critique.py")
+        log("critique-rebind", "allow", f"rebound {round_out} to {new[:12]} ({plan_path})", "critique.py")
     except Exception:
         pass  # logging must never fail the rebind
     print(f"critique: rebound findings written to {dest}")
@@ -475,8 +473,8 @@ def rebind(round2_out, plan_path):
 def main():
     if "--rebind" in sys.argv[1:]:
         rp = argparse.ArgumentParser(prog="critique.py")
-        rp.add_argument("--rebind", nargs=2, required=True, metavar=("ROUND2_OUT", "PLAN"),
-                        help="no API call: bind a marked round-2 sidecar to PLAN's current text")
+        rp.add_argument("--rebind", nargs=2, required=True, metavar=("ROUND_OUT", "PLAN"),
+                        help="no API call: bind a marked sidecar from any round to PLAN's current text")
         return rebind(*rp.parse_args().rebind)
     ap = argparse.ArgumentParser(description="Adversarial critique. Free-form, no schema.")
     ap.add_argument("brief", help="markdown file: what you want attacked, and the questions")

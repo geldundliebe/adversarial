@@ -93,8 +93,8 @@ you edited the installed copy, it stops and lists the files that would be lost; 
 | the word **"adversarial"** in a sentence | same thing |
 | neither | Claude reaches for it unprompted before a decision that looks expensive to reverse |
 
-Claude runs a second round against the findings if the work changes. **Two rounds, then stop** — a
-third means the premise is wrong, not the wording.
+A plan's first marked round binds it: Claude fixes or waives each finding, then rebinds the edited plan
+with no model call. A second round is optional; a third means the premise is wrong, not the wording.
 
 ---
 
