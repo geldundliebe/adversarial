@@ -230,8 +230,10 @@ def build_input(brief_path, sources, round2_path):
             p.suffix.lstrip("."), "")
         raw = p.read_bytes()
         hashes[s] = plan_sha256(raw.decode())
-        body = strip_deferred(raw.decode()) if lang == "markdown" else raw.decode()
-        how = "verbatim" if body == raw.decode() else "verbatim, its deferred sections left out"
+        text = raw.decode()
+        kept = strip_deferred(text) if lang == "markdown" else text
+        cut = kept != "\n".join(text.splitlines()) and lang == "markdown"  # splitlines drops the last newline
+        body, how = (kept, "verbatim, its deferred sections left out") if cut else (text, "verbatim")
         parts.append(f"\n---\n\n### SOURCE, pasted {how}: `{p}`\n\n```{lang}\n"
                      f"{body}\n```\n")
     text = "\n".join(parts)
