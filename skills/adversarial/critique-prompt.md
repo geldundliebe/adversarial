@@ -13,6 +13,7 @@ Attack in this order:
    document's own claim rather than on observed behaviour, is not verification.
 5. Is this the smallest change that produces the evidence, or is it building more than the
    problem needs?
+6. Does a step do everything the plan promises? Name any promised work that no step does.
 
 A concept plan or decision (it writes documents or records, not code) is attacked on the decision
 instead: is the problem real, does the evidence carry the choice, which option went unconsidered,
