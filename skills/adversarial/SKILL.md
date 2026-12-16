@@ -96,7 +96,7 @@ The brief decides the quality of the result far more than the model does.
 
 A plan's first marked round binds it: fix or waive each claim in the plan, then bind the edited plan with no model call: `critique.py --rebind ROUND_OUT PLAN` (needs a marked sidecar from any round; repeatable, each logged). A second round is optional; it sends the revision back with the previous claims attached and rules on one question: were they closed, or papered over? A third round means the premise is wrong, not the wording.
 
-A successful run writes `<out>.findings` beside the transcript, holding the claims verbatim, then ending with `brief-sha256:` / `source-sha256:` lines that a gate hook can use to bind a critique to the plan it reviewed.
+A successful run writes `<out>.claims` beside the transcript, holding the claims verbatim, then ending with `brief-sha256:` / `source-sha256:` lines that a gate hook can use to bind a critique to the plan it reviewed.
 `--round2` reads that file, never the transcript, so the reasoning is never fed back. Pass the
 round-one `--out` path and the sidecar is found automatically; if it is missing, round one did not
 succeed, and the script refuses rather than guessing.
@@ -123,7 +123,7 @@ and what is claimed beyond its evidence".
   must also quote the pasted text (at most 25 words), so an invented fact shows as a `[V]` with
   no quotation — grep the quote in the source before acting on it.
 - Round two works unchanged: `--mode research --round2 round1.md`.
-- Exit codes, the findings sidecar and `--deep` behave as in default mode; only the prose changes.
+- Exit codes, the claims sidecar and `--deep` behave as in default mode; only the prose changes.
 
 ## Reading the result
 
@@ -151,7 +151,7 @@ the two, and the defence is the reading discipline below.
 What the code can do, and now does, is check that the reply followed the protocol that discipline
 depends on. A reply with any numbered claim lacking its own `[V]`/`[I]` prints a warning and carries an
 `[unmarked]` notice in its own transcript, so a reader who finds the file later still sees it.
-`--require-marking` turns that into exit 5, and the findings sidecar is written flagged `[unmarked]`. Short answers to short
+`--require-marking` turns that into exit 5, and the claims sidecar is written flagged `[unmarked]`. Short answers to short
 briefs are often legitimately unmarked, which is why it warns by default rather than failing.
 
 | exit | meaning |
@@ -175,7 +175,7 @@ file.
 
 ## Worker mode
 
-`--worker --system <prompt.md>` runs DeepSeek as a cheap reader, not a critic: your prompt is sent as-is, the `[V]`/`[I]` marking check is skipped and no findings sidecar is written (the reply is data). Use it for bulk reading, condensing and heavy work where DeepSeek is cheaper.
+`--worker --system <prompt.md>` runs DeepSeek as a cheap reader, not a critic: your prompt is sent as-is, the `[V]`/`[I]` marking check is skipped and no claims sidecar is written (the reply is data). Use it for bulk reading, condensing and heavy work where DeepSeek is cheaper.
 
     python3 critique.py brief.md --out reply.md --worker --system prompt.md --source big-file.txt
 
@@ -194,4 +194,4 @@ Helpers: `condense.py TRANSCRIPT OUT [lean]` flattens a session transcript to pl
 | `ds-reader-prompt.md`, `ds-cold-prompt.md` | worker prompts for reading run transcripts |
 | `critique-prompt-research.md` | the system prompt for `--mode research`; same marking rules, research-specific attack list |
 
-A run also produces `<out>.findings` — the claims verbatim plus the `brief-sha256:`/`source-sha256:` binding lines; `--round2` reads it.
+A run also produces `<out>.claims` — the claims verbatim plus the `brief-sha256:`/`source-sha256:` binding lines; `--round2` reads it.

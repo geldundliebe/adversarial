@@ -265,7 +265,7 @@ fi
 step "6. Smoke test"
 say "Running the installed copy, so a pass means it works after this clone is deleted."
 BRIEF=$(mktemp)
-trap 'rm -f "$BRIEF" "$BRIEF.out" "$BRIEF.out.findings" "$BRIEF.out.incomplete" "$BRIEF.err"' EXIT
+trap 'rm -f "$BRIEF" "$BRIEF.out" "$BRIEF.out.claims" "$BRIEF.out.incomplete" "$BRIEF.err"' EXIT
 printf '# Brief\n\nAnswer in under 20 words: what is an adversarial critique for?\n' > "$BRIEF"
 if DEEPSEEK_API_KEY=$KEY "$PY" "$DEST/critique.py" "$BRIEF" --out "$BRIEF.out" >/dev/null 2>"$BRIEF.err"
 then

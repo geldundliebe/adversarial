@@ -143,9 +143,9 @@ def is_marked(content):
     return all(MARKING_RE.search(s) for s in sections)
 
 
-def findings_path(out_path):
+def claims_path(out_path):
     """Where a run records its claims verbatim, for round 2 to read back."""
-    return Path(str(out_path) + ".findings")
+    return Path(str(out_path) + ".claims")
 
 
 # The line a sidecar carries when some numbered claim had no mark of its own. It holds neither
@@ -209,7 +209,7 @@ def build_input(brief_path, sources, round2_path):
     parts = []
     hashes = {}
     if round2_path:
-        sidecar = findings_path(round2_path)
+        sidecar = claims_path(round2_path)
         prev = sidecar.read_text().strip()
         if not prev:
             die(f"{sidecar} is empty, so there is nothing to feed back")
@@ -445,7 +445,7 @@ def rebind(round_out, plan_path):
     """No-LLM rebind (R29): bind a marked sidecar from any round to PLAN's current text, so a plan
     edited to answer its claims passes the gate without another round; one marked round binds
     (CSR-280). Writes a new sidecar beside the old one and logs it. Repeatable."""
-    sc = findings_path(round_out)
+    sc = claims_path(round_out)
     if not sc.is_file():
         die(f"--rebind: {sc} does not exist")
     lines = sc.read_text().splitlines()
@@ -461,7 +461,7 @@ def rebind(round_out, plan_path):
         new = plan_sha256(Path(plan_path).read_text())
     except (OSError, UnicodeDecodeError) as e:
         die(f"--rebind: cannot read plan {plan_path}: {e}")
-    dest = Path(f"{round_out}.rebind-{new[:12]}.findings")
+    dest = Path(f"{round_out}.rebind-{new[:12]}.claims")
     dest.write_text("\n".join(body).rstrip("\n") + f"\n\nbrief-sha256: {new}\n"
                     f"rebind-of: {round_out}\nrebound-from-sha256: {old}\n")
     try:
@@ -501,7 +501,7 @@ def main():
                     help="exit 5 unless every numbered claim carries its own [V]/[I]")
     ap.add_argument("--worker", action="store_true",
                     help="worker mode: run --system as-is; the reply is data, so skip the "
-                         "[V]/[I] marking check and write no findings sidecar")
+                         "[V]/[I] marking check and write no claims sidecar")
     args = ap.parse_args()
     if args.worker and not args.system:
         die("--worker needs --system: a worker has no default prompt")
@@ -518,8 +518,8 @@ def main():
     if args.round2:
         if not Path(args.round2).is_file():
             die(f"no such round 2 transcript: {args.round2}")
-        if not findings_path(args.round2).is_file():
-            die(f"{args.round2} has no {findings_path(args.round2).name} beside it, so its "
+        if not claims_path(args.round2).is_file():
+            die(f"{args.round2} has no {claims_path(args.round2).name} beside it, so its "
                 f"claims were never recorded. Only a run that exited 0 writes one - check "
                 f"whether round 1 actually succeeded, and re-run it if not.")
     out = Path(args.out)
@@ -532,8 +532,8 @@ def main():
     if out.exists():
         die(f"--out already exists: {out}. This script never appends - pick a new path "
             f"(e.g. round1b.md).")
-    if findings_path(out).exists():
-        die(f"{findings_path(out)} is a findings sidecar from an earlier run and would be "
+    if claims_path(out).exists():
+        die(f"{claims_path(out)} is a claims sidecar from an earlier run and would be "
             f"overwritten or confused with this run. Pick a new --out path.")
     # An unreadable input (mode 000, not UTF-8, gone since the is_file checks) used to escape as a
     # traceback with exit 1, a code the docs never list. It is a usage error, caught before any call.
@@ -652,10 +652,10 @@ def main():
                     kind = "brief" if s == args.brief else "source"
                     binds.append(f"{kind}-sha256: {h}")
             flag = "" if marked else UNMARKED_FLAG + "\n\n"
-            findings_path(out).write_text(
+            claims_path(out).write_text(
                 content.rstrip("\n") + "\n\n" + flag + "\n".join(binds) + "\n")
         except (OSError, UnicodeDecodeError) as e:
-            die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"
+            die(f"the critique is in {out}, but its claims sidecar could not be written: {e}\n"
                 f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the claims out "
                 f"of {out} by hand.", code=4)
 
@@ -667,8 +667,8 @@ def main():
         if args.require_marking:
             write_sidecar()
             die(f"a numbered claim carries no [V]/[I] of its own, and --require-marking was "
-                f"given.{why} The critique is in {out}; its findings sidecar "
-                f"{findings_path(out)} was written flagged [unmarked], so --rebind and --round2 "
+                f"given.{why} The critique is in {out}; its claims sidecar "
+                f"{claims_path(out)} was written flagged [unmarked], so --rebind and --round2 "
                 f"can use it, with every claim treated as inferred.", code=5)
 
     if args.worker:

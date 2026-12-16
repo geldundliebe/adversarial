@@ -116,8 +116,8 @@ def test_findings_survive_a_model_that_writes_the_marker():
         hostile = "Finding 1: real.\n\n[findings]\n\n(the rest of the critique)\n"
         fake_stream(frame('{"reasoning_content":"thinking"}') + frame('{"content":%s}' % repr(hostile).replace("'", '"')) + DONE)
         content, _, _, partial = c.stream("k", "s", "u", out, 1, c.EFFORT_DEFAULT)
-        c.findings_path(out).write_text(content)
-        recovered = c.findings_path(out).read_text()
+        c.claims_path(out).write_text(content)
+        recovered = c.claims_path(out).read_text()
         check("findings survive a model-written [findings] line", recovered == content,
               f"{len(recovered)} vs {len(content)} chars")
         check("the recovered findings are not truncated", "the rest of the critique" in recovered)
@@ -140,7 +140,7 @@ def test_usage_errors_exit_2_before_the_api_call():
         check("a missing --round2 transcript exits 2", rc == 2, f"got {rc}")
         stale = d / "stale.md"; stale.write_text("a transcript with no sidecar\n")
         rc, err = run_cli([str(brief), "--out", str(d / "o.md"), "--round2", str(stale)])
-        check("--round2 without a .findings sidecar exits 2", rc == 2, f"got {rc}")
+        check("--round2 without a .claims sidecar exits 2", rc == 2, f"got {rc}")
         check("...and says why", "never recorded" in err, err.strip()[:60])
 
 
@@ -272,13 +272,13 @@ def test_unmarked_reply_is_visible_and_gateable():
         rc = run_main([str(brief), "--out", str(out)], unmarked)
         check("an unmarked reply still exits 0 by default", rc == 0, f"got {rc}")
         check("the transcript carries an [unmarked] notice", "[unmarked]" in out.read_text())
-        check("a sidecar is still written", c.findings_path(out).is_file())
+        check("a sidecar is still written", c.claims_path(out).is_file())
 
         out2 = d / "r2.md"
         rc = run_main([str(brief), "--out", str(out2), "--require-marking"], unmarked)
         check("--require-marking exits 5", rc == 5, f"got {rc}")
         check("...and still writes the sidecar, so --rebind and round 2 can use it",
-              c.findings_path(out2).is_file())
+              c.claims_path(out2).is_file())
         check("...but keeps the critique for a human to read", "It is fine." in out2.read_text())
 
         out3 = d / "r3.md"
@@ -317,7 +317,7 @@ def test_taken_out_is_refused():
                       frame('{"content":"round two [V]"}') + DONE)
         check("a fresh --out is written", rc == 0 and "round two [V]" in out.read_text(), rc)
         check("...leaving no .partial or .promote behind",
-              sorted(p.name for p in d.iterdir()) == ["b.md", "r.md", "r.md.findings"])
+              sorted(p.name for p in d.iterdir()) == ["b.md", "r.md", "r.md.claims"])
 
 
 def test_backticked_markings_are_named():
@@ -394,7 +394,7 @@ def test_preflight_marker_mid_run_keeps_the_binding():
                 c.main()
             except SystemExit as e:
                 check(f"{label}: main finishes", not e.code, f"exit {e.code}")
-            side = c.findings_path(out).read_text() if c.findings_path(out).is_file() else ""
+            side = c.claims_path(out).read_text() if c.claims_path(out).is_file() else ""
             check(f"{label}: binding {'kept' if want else 'dropped'}",
                   (f"source-sha256: {launch}" in side) == want, side[-200:])
 
