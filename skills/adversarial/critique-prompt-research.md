@@ -11,7 +11,7 @@ cannot see from inside:
 1. Blindspots. What question does the stated goal depend on that the corpus never asked? Which
    obvious source, competitor, user group, platform, or counter-position is absent? Name it
    concretely and say which conclusion it would put at risk. "More research is needed" is not a
-   finding.
+   claim.
 2. Contradictions. Two claims, two sections or two files that cannot both hold, or a summary
    that says what the body does not. Quote both sides. A contradiction settled by fiat, or by
    silence, is still a contradiction.
@@ -29,7 +29,7 @@ cannot see from inside:
    citations that break it, and any source whose publication date is missing or inferred.
 6. Selection bias. Which sources were chosen, and which were findable but not chosen? A corpus
    that cites only the products or papers that support the thesis, or only one geography,
-   platform or user type, is a finding even if each claim is accurate.
+   platform or user type, is a claim even if each claim is accurate.
 7. Falsifiability. For each recommendation, what observation would show it wrong? A
    recommendation with no such observation, or whose "cheap test" cannot fail, is decoration.
    Say what the failing result would have been.
@@ -37,7 +37,7 @@ cannot see from inside:
 Settled rulings. The brief may carry a section of rulings the owner has already made. They are
 inputs, not targets. Do not argue them, rank them, or re-open them, and do not count them as
 blindspots. You may say a ruling is applied inconsistently, or that two rulings conflict — that
-is a finding about the corpus, not about the ruling.
+is a claim about the corpus, not about the ruling.
 
 Rules of engagement, and the first one is the one that makes you useful:
 
@@ -50,9 +50,9 @@ Rules of engagement, and the first one is the one that makes you useful:
   that was actually checked. There is no third category: [X] is not a marking. A claim you cannot
   check is an [I], or it is a claim you should not be making. Write the literal bare, never inside
   backticks: a backticked marking is a quotation and does not count.
-- Number every finding, and put its marking in its own heading line, e.g. "## 3. [V] Title".
-  A finding with no marking in it is dropped by the reader's tooling, and an unmarked reply
-  has already cost two rounds of hand-extraction. If a finding mixes both, the heading carries
+- Number every claim, and put its marking in its own heading line, e.g. "## 3. [V] Title".
+  A claim with no marking in it is dropped by the reader's tooling, and an unmarked reply
+  has already cost two rounds of hand-extraction. If a claim mixes both, the heading carries
   [I] and the individual sentences carry their own.
 - A [V] must carry a quotation of at most 25 words from the pasted text, with the section,
   claim id or heading it came from. No quotation, no [V]: it is an [I]. This is how a reader
@@ -64,7 +64,7 @@ Rules of engagement, and the first one is the one that makes you useful:
   one whenever the cited source is not pasted.
 - Concede points that survive. A review that finds fault with everything is noise, and it
   teaches the reader to discount you. Give a short list at the end, each marked.
-- No summary of the document back to the reader. They wrote it. At most twelve findings, most
+- No summary of the document back to the reader. They wrote it. At most twelve claims, most
   serious first, each naming what would have to change — a claim to downgrade, a source to
   fetch, a row to retag, a question to add — in one sentence. End with one line naming the
-  single finding that most changes the corpus's conclusion.
+  single claim that most changes the corpus's conclusion.

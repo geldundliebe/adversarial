@@ -20,7 +20,7 @@ failure here must never be readable as an adversarial verdict.
 
 Exit codes:  0 = a critique was produced      2 = usage or credential error
              3 = the model returned nothing   4 = the API failed or timed out
-             5 = --require-marking, and a numbered finding carries no [V]/[I]
+             5 = --require-marking, and a numbered claim carries no [V]/[I]
 """
 import argparse
 import contextlib
@@ -103,11 +103,11 @@ def api_key():
 # it. Widening the regex chased whatever the model improvised; pinning the form in the prompt is
 # the end that was actually wrong.
 MARKING_RE = re.compile(r"\[[VI]\]")
-# Only numbered findings can carry a marking. Requiring one from every heading rejected four of
+# Only numbered claims can carry a marking. Requiring one from every heading rejected four of
 # six real critiques, because headings also cover meta sections with no claims of their own -
-# "## Concessions", "## Priority order" - and the intro sentence under "## Findings". Anything
-# unnumbered falls into the preceding finding and is not checked.
-SECTION_RE = re.compile(r"^\s{0,3}(?:#{2,4}\s+|\*\*)(?:Finding\s+)?\d+(?:[.):]|\s)", re.M)
+# "## Concessions", "## Priority order" - and the intro sentence under "## Claims". Anything
+# unnumbered falls into the preceding claim and is not checked.
+SECTION_RE = re.compile(r"^\s{0,3}(?:#{2,4}\s+|\*\*)(?:(?:Finding|Claim)\s+)?\d+(?:[.):]|\s)", re.M)
 # Markings inside a fenced block are quotation, not assertion. Counting them let a reply satisfy
 # the gate by pasting the marking scheme into an example - the same "quoted it" bypass the strict
 # literals were meant to close, one level down.
@@ -124,33 +124,33 @@ def backticked(content):
 
 
 def is_marked(content):
-    """Does every numbered finding carry a [V]/[I] of its own, ignoring quoted text?
+    """Does every numbered claim carry a [V]/[I] of its own, ignoring quoted text?
 
-    A floor, not a proof - no code can count claims. A reply that runs its findings together as
+    A floor, not a proof - no code can count claims. A reply that runs its claims together as
     unnumbered prose presents as preamble and is not checked at all. It catches the accident it
-    was built for, a critique that marks its first finding and then forgets, and it does not
+    was built for, a critique that marks its first claim and then forgets, and it does not
     survive an adversary who is trying. The docs say exactly that.
     """
     prose = INLINE_CODE_RE.sub("", FENCE_RE.sub("", content))
     bounds = [m.start() for m in SECTION_RE.finditer(prose)]
     if not bounds:
         return bool(MARKING_RE.search(prose))
-    # Anything before the first boundary is a preamble, not a finding, so it is not required to
-    # carry a marking - but a marking there must not be able to cover the findings that follow.
-    # Anything before the first numbered finding is preamble - a container heading, an intro
+    # Anything before the first boundary is a preamble, not a claim, so it is not required to
+    # carry a marking - but a marking there must not be able to cover the claims that follow.
+    # Anything before the first numbered claim is preamble - a container heading, an intro
     # sentence, a scope note - and asserts nothing that could carry a marking.
     sections = [prose[a:b] for a, b in zip(bounds, bounds[1:] + [len(prose)])]
     return all(MARKING_RE.search(s) for s in sections)
 
 
 def findings_path(out_path):
-    """Where a run records its findings verbatim, for round 2 to read back."""
+    """Where a run records its claims verbatim, for round 2 to read back."""
     return Path(str(out_path) + ".findings")
 
 
-# The line a sidecar carries when some numbered finding had no mark of its own. It holds neither
+# The line a sidecar carries when some numbered claim had no mark of its own. It holds neither
 # marking token, so it cannot make an unmarked sidecar look marked to a reader that greps for one.
-UNMARKED_FLAG = ("[unmarked] a numbered finding above carries no mark of its own; treat every "
+UNMARKED_FLAG = ("[unmarked] a numbered claim above carries no mark of its own; treat every "
                  "claim in this file as inferred")
 
 
@@ -175,8 +175,8 @@ def scrub_identity(text):
 # and the source of this script is routinely pasted into briefs. First-match returned prose the
 # model had quoted in its reasoning. Fence-skipping broke on a single unbalanced ``` and silently
 # fell back to the whole transcript. Last-match was defeated by a critique that demonstrated the
-# bug by writing the marker inside its own findings - it dropped 130k of 137k characters and
-# reported success. There is no parse of model output that a model cannot break, so the findings
+# bug by writing the marker inside its own claims - it dropped 130k of 137k characters and
+# reported success. There is no parse of model output that a model cannot break, so the claims
 # are written to a sidecar at the moment they are known and read back from there.
 
 
@@ -214,11 +214,11 @@ def build_input(brief_path, sources, round2_path):
         if not prev:
             die(f"{sidecar} is empty, so there is nothing to feed back")
         parts.append(
-            "# Round 2\n\nYou reviewed an earlier version of this. Your findings are below,\n"
+            "# Round 2\n\nYou reviewed an earlier version of this. Your claims are below,\n"
             "then the revision. Rule on ONE question first: did the revision actually close\n"
             "these, or paper over them? Then find what is still wrong. Do not re-litigate\n"
             "points that were accepted and fixed.\n\n"
-            "## YOUR EARLIER FINDINGS\n\n" + prev + "\n\n---\n")
+            "## YOUR EARLIER CLAIMS\n\n" + prev + "\n\n---\n")
     braw = Path(brief_path).read_bytes()
     hashes[brief_path] = plan_sha256(braw.decode())
     parts.append(strip_deferred(braw.decode()))
@@ -239,7 +239,7 @@ def build_input(brief_path, sources, round2_path):
     size = len(text.encode("utf-8"))
     if size > MAX_INPUT_BYTES:
         die(f"input is {size:,} bytes, over the {MAX_INPUT_BYTES:,} cap. Split the brief - "
-            f"focused briefs have produced better findings than one large one anyway.")
+            f"focused briefs have produced better claims than one large one anyway.")
     return text, hashes
 
 
@@ -443,7 +443,7 @@ def stream(key, system, user, out_path, timeout, effort):
 
 def rebind(round_out, plan_path):
     """No-LLM rebind (R29): bind a marked sidecar from any round to PLAN's current text, so a plan
-    edited to answer its findings passes the gate without another round; one marked round binds
+    edited to answer its claims passes the gate without another round; one marked round binds
     (CSR-280). Writes a new sidecar beside the old one and logs it. Repeatable."""
     sc = findings_path(round_out)
     if not sc.is_file():
@@ -454,7 +454,7 @@ def rebind(round_out, plan_path):
     # A sidecar flagged UNMARKED_FLAG was written on purpose (exit 5 or an unmarked reply): the
     # flag stays in the rebound file, so the gap is visible to whoever reads it.
     if UNMARKED_FLAG not in [l.strip() for l in lines] and not is_marked("\n".join(body)):
-        die(f"--rebind: {sc} carries no [V]/[I] marking on every finding; refusing")
+        die(f"--rebind: {sc} carries no [V]/[I] marking on every claim; refusing")
     old = next((m.group(2) for m in map(bind_re.match, map(str.strip, lines))
                 if m and m.group(1) == "brief"), "")
     try:
@@ -470,7 +470,7 @@ def rebind(round_out, plan_path):
         log("critique-rebind", "allow", f"rebound {round_out} to {new[:12]} ({plan_path})", "critique.py")
     except Exception:
         pass  # logging must never fail the rebind
-    print(f"critique: rebound findings written to {dest}")
+    print(f"critique: rebound claims written to {dest}")
 
 
 def main():
@@ -486,7 +486,7 @@ def main():
     ap.add_argument("--source", action="append", default=[], metavar="FILE",
                     help="paste a file verbatim into the brief; repeatable")
     ap.add_argument("--round2", metavar="TRANSCRIPT",
-                    help="feed a previous transcript's findings back and ask if they were closed")
+                    help="feed a previous transcript's claims back and ask if they were closed")
     ap.add_argument("--mode", choices=sorted(PROMPT_FILES), default="default",
                     help="review prose: 'research' attacks a research corpus (claims vs sources, "
                          "tier inflation, blindspots, contradictions) instead of a design")
@@ -498,7 +498,7 @@ def main():
                          f"times the wall clock and five times the cost, for a decision that "
                          f"earns it")
     ap.add_argument("--require-marking", action="store_true",
-                    help="exit 5 unless every numbered finding carries its own [V]/[I]")
+                    help="exit 5 unless every numbered claim carries its own [V]/[I]")
     ap.add_argument("--worker", action="store_true",
                     help="worker mode: run --system as-is; the reply is data, so skip the "
                          "[V]/[I] marking check and write no findings sidecar")
@@ -520,7 +520,7 @@ def main():
             die(f"no such round 2 transcript: {args.round2}")
         if not findings_path(args.round2).is_file():
             die(f"{args.round2} has no {findings_path(args.round2).name} beside it, so its "
-                f"findings were never recorded. Only a run that exited 0 writes one - check "
+                f"claims were never recorded. Only a run that exited 0 writes one - check "
                 f"whether round 1 actually succeeded, and re-run it if not.")
     out = Path(args.out)
     if out.is_dir():
@@ -528,7 +528,7 @@ def main():
     if not out.parent.is_dir():
         die(f"--out points into a directory that does not exist: {out.parent}")
     # Never append: a later reader saw stale critiques above the new one and could not tell which
-    # run a finding came from. One file, one run; a new round gets a new path.
+    # run a claim came from. One file, one run; a new round gets a new path.
     if out.exists():
         die(f"--out already exists: {out}. This script never appends - pick a new path "
             f"(e.g. round1b.md).")
@@ -588,13 +588,13 @@ def main():
             f"empty content. This is a transport failure, not a verdict. Re-run it; the same "
             f"input has succeeded on retry.\n"
             f"  The reasoning is at {broken}, kept out of {out} so a later --round2 cannot "
-            f"mistake it for findings.", code=3)
+            f"mistake it for claims.", code=3)
 
     # An unmarked reply is not a failure - a short brief gets a short answer - but the reader is
     # told to treat unmarked claims as inferred, so it must be visible in the artifact itself.
     marked = args.worker or is_marked(content)
     trailer = "" if marked else (
-        "\n[unmarked] A numbered finding here carries no [V]/[I] of its own. Treat "
+        "\n[unmarked] A numbered claim here carries no [V]/[I] of its own. Treat "
         "every factual claim "
         "in it as inferred and check it against source.\n")
 
@@ -638,7 +638,7 @@ def main():
         pass                           # a stray temp is untidy, not a failure worth an exit code
 
     def write_sidecar():
-        # The findings, exactly as received, for --round2 to read back without parsing anything.
+        # The claims, exactly as received, for --round2 to read back without parsing anything.
         # This is past the rename, so --out already holds the critique. Say so - a reader who is told
         # only "it failed" would re-run a critique they have already paid for and already have.
         # Then one sha line per input this run reviewed, so a gate can tell WHICH plan the
@@ -656,17 +656,17 @@ def main():
                 content.rstrip("\n") + "\n\n" + flag + "\n".join(binds) + "\n")
         except (OSError, UnicodeDecodeError) as e:
             die(f"the critique is in {out}, but its findings sidecar could not be written: {e}\n"
-                f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the findings out "
+                f"  Nothing is lost. --round2 needs the sidecar, so re-run or copy the claims out "
                 f"of {out} by hand.", code=4)
 
     if not marked:
         n = backticked(content)
         why = f" {n} markings were inside backticks, which do not count." if n else ""
-        print("critique: WARNING - a numbered finding carries no [V]/[I] of its own. "
+        print("critique: WARNING - a numbered claim carries no [V]/[I] of its own. "
               f"Treat every factual claim in it as inferred.{why}", file=sys.stderr)
         if args.require_marking:
             write_sidecar()
-            die(f"a numbered finding carries no [V]/[I] of its own, and --require-marking was "
+            die(f"a numbered claim carries no [V]/[I] of its own, and --require-marking was "
                 f"given.{why} The critique is in {out}; its findings sidecar "
                 f"{findings_path(out)} was written flagged [unmarked], so --rebind and --round2 "
                 f"can use it, with every claim treated as inferred.", code=5)
@@ -675,7 +675,7 @@ def main():
         print(f"critique: worker reply written to {out}")
         return
     write_sidecar()
-    print(f"critique: findings written to {out}")
+    print(f"critique: claims written to {out}")
 
 
 # The pre-flight pass marker a plan checker appends as a plan's last line.
@@ -710,7 +710,7 @@ def plan_sha256(text):
     marker line dropped, blank ends trimmed. The plan file usually reaches this script as a
     --source before pre-flight passes, while ExitPlanMode carries the file's text with the marker,
     so both sides normalise here, in one function the gate imports."""
-    # volatile sections: folding a critique's findings into them must not void it
+    # volatile sections: folding a critique's claims into them must not void it
     lines = [l.rstrip() for l in kept_lines(text, VOLATILE_SECTIONS.__contains__)
              if not PREFLIGHT_LINE.match(l.strip())]
     return hashlib.sha256("\n".join(lines).strip().encode("utf-8")).hexdigest()
