@@ -30,7 +30,7 @@ Run the rounds you planned before the work goes live. A review by a model from t
 `critique.py`, in this skill's folder, sends a brief to `deepseek-v4-flash` and writes the reply
 to a transcript file. The reply is not an approval — the prompt instructs the model to find the
 reasons the work is wrong. `deepseek-v4-flash` is DeepSeek's live name; the old `deepseek-reasoner`
-alias was retired 2026-07-24 and is off `GET /models`. A sudden exit 2 across every brief means the
+alias was retired as of 2026-07-24 and is off `GET /models`. A sudden exit 2 across every brief means the
 name died, not the key — `MODEL` at the top of the script is the one line to change.
 
 Only files under `skills/`, `hooks/`, `scripts/` and the root `CLAUDE.md` of `~/.claude` may be sent
@@ -90,7 +90,7 @@ The brief decides the quality of the result far more than the model does.
 5. **One subject per brief.** Focused briefs beat one large brief; a 30k-token brief produced
    weaker claims than four small ones did.
 6. **A first round attacks the route, not the rulebook.** Send how the plan reaches its aim; leave
-   skill and rule text out, so the critic judges the approach rather than compliance (owner, new-method R3).
+   skill and rule text out, so the critic judges the approach rather than compliance.
 
 ### One marked round binds a plan
 
