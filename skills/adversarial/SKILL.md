@@ -29,9 +29,7 @@ Run the rounds you planned before the work goes live. A review by a model from t
 
 `critique.py`, in this skill's folder, sends a brief to `deepseek-v4-flash` and writes the reply
 to a transcript file. The reply is not an approval — the prompt instructs the model to find the
-reasons the work is wrong. `deepseek-v4-flash` is DeepSeek's live name; the old `deepseek-reasoner`
-alias was retired as of 2026-07-24 and is off `GET /models`. A sudden exit 2 across every brief means the
-name died, not the key — `MODEL` at the top of the script is the one line to change.
+reasons the work is wrong. Exit 2 on every brief means the model name died: change `MODEL` at the top of `critique.py`.
 
 Only files under `skills/`, `hooks/`, `scripts/` and the root `CLAUDE.md` of `~/.claude` may be sent
 (`--source`, `--system`): `projects/`, `state/`, transcripts and the rest of `~/.claude` are refused with
@@ -59,16 +57,7 @@ of its own. Worth using
 whenever the claims will be acted on rather than read: it exits 5 and writes the sidecar flagged
 `[unmarked]`, so round two sees every claim as inferred.
 
-A run takes one to two minutes — 83s end-to-end with a 400-line file pasted. `--deep` reasons
-harder — about five and a half minutes and five
-times the cost — and is worth reaching for on a decision that cannot be walked back. Measured on
-one brief, `--deep` spent 98% of its output budget thinking and returned a *shorter* critique
-than the default did, and both found the same top-severity bug. Reach for it because the decision
-is expensive, not because you want a better answer; depth here buys terser prose more reliably
-than it buys extra claims.
-
-Tell the user roughly how long the run will take before starting one, and do not treat a minute
-of silence as a hang.
+Use `--deep` only for a decision that cannot be walked back; it costs about five times as much.
 
 If the skill was installed into a single project instead, the path is
 `.claude/skills/adversarial/critique.py` relative to that project's root.
@@ -107,23 +96,7 @@ inferred. Settle it while the transcript is fresh: re-run round one to a new `--
 claims must be verified.
 
 ## Research mode
-
-`--mode research` swaps in `critique-prompt-research.md`: it attacks a research deliverable
-instead of a design. Use it when the thing under review is claims-with-sources — a stream, topic
-or README of findings — and the question is "what does this not look at, what contradicts what,
-and what is claimed beyond its evidence".
-
-- **Paste the research file with `--source`, and the cited sources it hangs on if they fit.** The
-  critic checks claim against cited text; a source it cannot see is a "cannot rule", never a pass.
-- **Put owner rulings in the brief under `## SETTLED RULINGS`**, verbatim, with the recency and
-  source-rank rules. The prompt treats them as inputs; without them the critic re-argues them.
-- **Ask for blindspots and contradictions by number**, then claim-vs-source for the three
-  riskiest claims. Do not ask it to find "everything".
-- **Use `--require-marking` always.** Research replies drifted unmarked twice; here every `[V]`
-  must also quote the pasted text (at most 25 words), so an invented fact shows as a `[V]` with
-  no quotation — grep the quote in the source before acting on it.
-- Round two works unchanged: `--mode research --round2 round1.md`.
-- Exit codes, the claims sidecar and `--deep` behave as in default mode; only the prose changes.
+Research mode (`--mode research`, for a research file, stream or corpus): read references/research-mode.md.
 
 ## Reading the result
 
@@ -174,24 +147,4 @@ on disk while the critiques inside them were lost that way. Always `--out` to a 
 file.
 
 ## Worker mode
-
-`--worker --system <prompt.md>` runs DeepSeek as a cheap reader, not a critic: your prompt is sent as-is, the `[V]`/`[I]` marking check is skipped and no claims sidecar is written (the reply is data). Use it for bulk reading, condensing and heavy work where DeepSeek is cheaper.
-
-    python3 critique.py brief.md --out reply.md --worker --system prompt.md --source big-file.txt
-
-Everything `--source` pastes is sent to DeepSeek. Decide what you are willing to send before pasting project code or transcripts.
-
-Helpers: `condense.py TRANSCRIPT OUT [lean]` flattens a session transcript to plain text for a reader with no tools; `qcheck.py REPORT [RECORD...]` checks every quote in a worker's report against the frozen files or record (a report whose quotes fail is not evidence). Prompts `ds-reader-prompt.md` and `ds-cold-prompt.md` are worked examples from one design-system experiment, reading agent-run transcripts; adapt them before reuse. Each script has `--selftest` (no API call).
-
-## Files in this skill
-
-| file | why it exists |
-|---|---|
-| `SKILL.md` | this file — when to use the critic and how to read what comes back |
-| `critique.py` | the tool. Python 3 standard library only, no packages to install |
-| `critique-prompt.md` | the system prompt sent on every call. The actual product; edit this to change behaviour |
-| `condense.py`, `qcheck.py` | worker-mode helpers; `--selftest` on each |
-| `ds-reader-prompt.md`, `ds-cold-prompt.md` | worker prompts for reading run transcripts |
-| `critique-prompt-research.md` | the system prompt for `--mode research`; same marking rules, research-specific attack list |
-
-A run also produces `<out>.claims` — the claims verbatim plus the `brief-sha256:`/`source-sha256:` binding lines; `--round2` reads it.
+Worker mode (`--worker`, DeepSeek as a reader, not a critic): read references/worker-mode.md.
